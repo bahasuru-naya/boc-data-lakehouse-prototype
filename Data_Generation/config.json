@@ -1,0 +1,764 @@
+{
+  "global": {
+    "running": true,
+    "rate_multiplier": 1.0,
+    "diurnal": false,
+    "seed": 42,
+    "pool_size": 5000,
+    "landing_cap_mb": 500,
+    "base_url": "http://127.0.0.1:8090"
+  },
+  "systems": {
+    "core_banking": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 6.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "daily_balance_snapshot",
+        "size": 1000,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/core_banking",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "account_posting": 80.0,
+        "account_opened": 3.0,
+        "standing_order_executed": 6.0,
+        "interest_credited": 4.0,
+        "account_status_changed": 1.0
+      }
+    },
+    "teller": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 3.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "eod_cash_position",
+        "size": 300,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/teller",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "cash_deposit": 38.0,
+        "cash_withdrawal": 32.0,
+        "cheque_deposit": 14.0,
+        "passbook_update": 10.0,
+        "fd_opened": 3.0
+      }
+    },
+    "mobile_flex": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 8.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "daily_usage_summary",
+        "size": 500,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/mobile_flex",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "login": 28.0,
+        "balance_enquiry": 24.0,
+        "fund_transfer": 18.0,
+        "bill_payment": 10.0,
+        "qr_payment": 8.0,
+        "tap_and_pay": 5.0,
+        "instant_loan_application": 1.5,
+        "app_error": 2.0
+      }
+    },
+    "internet_banking": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 2.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "daily_usage_summary",
+        "size": 300,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/internet_banking",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "login": 40.0,
+        "fund_transfer": 25.0,
+        "statement_download": 15.0,
+        "beneficiary_added": 8.0
+      }
+    },
+    "cflex_corporate": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 0.5,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "bulk_payment_lines",
+        "size": 800,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/cflex_corporate",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "bulk_payment_submitted": 20.0,
+        "payment_approved": 30.0,
+        "rtgs_payment": 8.0,
+        "cefts_payment": 25.0,
+        "erp_api_pull": 17.0
+      }
+    },
+    "atm_network": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 4.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "cash_replenishment",
+        "size": 140,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/atm_network",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "atm_withdrawal": 55.0,
+        "balance_inquiry": 15.0,
+        "cdm_deposit": 12.0,
+        "atm_status": 14.0,
+        "hardware_alert": 4.0
+      }
+    },
+    "cards": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 6.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "clearing_settlement",
+        "size": 800,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/cards",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "auth_request": 70.0,
+        "card_activated": 6.0,
+        "card_blocked": 4.0,
+        "threeds_challenge": 12.0,
+        "limit_changed": 3.0
+      }
+    },
+    "ipg": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 1.5,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "merchant_settlement",
+        "size": 40,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/ipg",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "payment_initiated": 40.0,
+        "payment_success": 33.0,
+        "payment_failed": 6.0,
+        "refund": 2.0
+      }
+    },
+    "boc_connect": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 2.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "agent_daily_summary",
+        "size": 320,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/boc_connect",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "agent_txn": 90.0,
+        "agent_float_topup": 10.0
+      }
+    },
+    "interbank": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 3.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "cefts_net_settlement",
+        "size": 15,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/interbank",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "cefts_outward": 38.0,
+        "cefts_inward": 36.0,
+        "lankaqr_txn": 18.0,
+        "rtgs_message": 3.0,
+        "slips_item": 5.0
+      }
+    },
+    "treasury": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 0.3,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "fx_rate_card",
+        "size": 11,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/treasury",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "fx_deal": 40.0,
+        "money_market_deal": 25.0,
+        "tbill_trade": 10.0,
+        "fx_rate_update": 25.0
+      }
+    },
+    "trade_finance": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 0.3,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "lc_outstanding",
+        "size": 200,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/trade_finance",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "remittance_inward": 45.0,
+        "swift_message": 25.0,
+        "lc_issued": 12.0,
+        "bill_collection": 10.0,
+        "lc_amended": 8.0
+      }
+    },
+    "lending": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 0.5,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "portfolio_snapshot",
+        "size": 800,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/lending",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "application_submitted": 28.0,
+        "credit_decision": 22.0,
+        "disbursement": 9.0,
+        "repayment": 35.0,
+        "arrears_flag": 6.0
+      }
+    },
+    "fraud_aml": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 1.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "watchlist_screening_results",
+        "size": 400,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/fraud_aml",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "alert_raised": 60.0,
+        "case_opened": 15.0,
+        "sanctions_screening": 20.0,
+        "str_filed": 2.0,
+        "card_fraud_block": 3.0
+      }
+    },
+    "customer_kyc": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 0.7,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "customer_master_delta",
+        "size": 500,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/customer_kyc",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "customer_created": 25.0,
+        "kyc_updated": 30.0,
+        "ekyc_verification": 20.0,
+        "contact_changed": 15.0,
+        "risk_rating_changed": 5.0
+      }
+    },
+    "contact_center": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 1.2,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "daily_interaction_summary",
+        "size": 30,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/contact_center",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "call_received": 40.0,
+        "call_ended": 38.0,
+        "chat_started": 12.0,
+        "ticket_created": 8.0,
+        "csat_survey": 5.0
+      }
+    },
+    "digi_centre": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 0.4,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "kiosk_daily_summary",
+        "size": 45,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/digi_centre",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "kiosk_txn": 50.0,
+        "smart_passbook_print": 25.0,
+        "recycler_event": 15.0,
+        "footfall": 10.0
+      }
+    },
+    "gl_finance": {
+      "enabled": true,
+      "stream": {
+        "enabled": false,
+        "rate": 0.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "journal_entries",
+        "size": 1500,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/gl_finance",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "journal_entry": 100.0
+      }
+    },
+    "infra_logs": {
+      "enabled": true,
+      "stream": {
+        "enabled": true,
+        "rate": 6.0,
+        "flush_ms": 1000,
+        "max_batch": 500
+      },
+      "batch": {
+        "enabled": true,
+        "schedule_type": "interval",
+        "interval_sec": 180,
+        "daily_at": "23:30",
+        "dataset": "hourly_capacity_metrics",
+        "size": 500,
+        "format": "ndjson"
+      },
+      "endpoint": {
+        "type": "http",
+        "url": "http://127.0.0.1:8090/sink/infra_logs",
+        "batch_url": "",
+        "auth_header": "",
+        "auth_value": "",
+        "headers": {},
+        "file_dir": ""
+      },
+      "quality": {
+        "malformed_pct": 0.3,
+        "duplicate_pct": 0.3,
+        "late_pct": 1.0,
+        "late_max_min": 30
+      },
+      "weights": {
+        "app_log": 45.0,
+        "host_metric": 35.0,
+        "ids_alert": 10.0,
+        "db_slow_query": 10.0
+      }
+    }
+  }
+}

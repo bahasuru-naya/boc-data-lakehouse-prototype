@@ -1,0 +1,16 @@
+# Secrets — never commit
+.env
+
+# Docker volumes
+volumes/
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.egg-info/
+
+# OS artifacts
+.DS_Store
+
+# Logs
+*.log

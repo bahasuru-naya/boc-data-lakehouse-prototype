@@ -1,0 +1,275 @@
+"""
+BOC Data Lakehouse – Bronze Ingestion Job
+Scans /data/landing for new NDJSON files, reads them into Spark,
+and writes raw Delta at s3a://boclakehouse/bronze/.
+"""
+
+import os
+import json
+import time
+import hashlib
+import datetime
+import logging
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s – %(message)s",
+)
+log = logging.getLogger("bronze_ingest")
+
+try:
+    import psycopg2
+except ImportError:
+    psycopg2 = None
+    log.warning("psycopg2 not available – audit logging disabled")
+
+from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
+from pyspark.sql.types import StructType, StructField, StringType, BooleanType, TimestampType
+
+# ---------------------------------------------------------------------------
+# Configuration (all from env, with sensible defaults matching .env)
+# ---------------------------------------------------------------------------
+SPARK_MASTER        = os.environ.get("SPARK_MASTER",        "spark://spark-master:7077")
+SPARK_DRIVER_MEM    = os.environ.get("SPARK_DRIVER_MEMORY", "512m")
+SPARK_EXEC_MEM      = os.environ.get("SPARK_EXECUTOR_MEMORY","1024m")
+
+MINIO_ENDPOINT      = os.environ.get("MINIO_ENDPOINT",      "http://minio:9000")
+MINIO_ACCESS_KEY    = os.environ.get("MINIO_ROOT_USER",     "minioadmin")
+MINIO_SECRET_KEY    = os.environ.get("MINIO_ROOT_PASSWORD",  "MinioLake2026!")
+BRONZE_PATH         = os.environ.get("BRONZE_PATH",         "s3a://boclakehouse/bronze/")
+
+PG_HOST             = os.environ.get("POSTGRES_HOST",       "postgres")
+PG_PORT             = int(os.environ.get("POSTGRES_PORT",   "5432"))
+PG_DB               = os.environ.get("POSTGRES_DB",         "boc_lakehouse")
+PG_USER             = os.environ.get("POSTGRES_USER",       "boc_user")
+PG_PASS             = os.environ.get("POSTGRES_PASSWORD",   "BocLake2026!")
+
+LANDING_DIR         = os.environ.get("LANDING_DIR",         "/data/landing")
+WATERMARK_FILE      = os.environ.get("BRONZE_WATERMARK",    "/tmp/bronze_watermark.json")
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def get_spark() -> SparkSession:
+    """Build (or reuse) a SparkSession with Delta + S3A configured."""
+    builder = (
+        SparkSession.builder
+        .appName("BOC_Bronze_Ingest")
+        .master(SPARK_MASTER)
+        .config("spark.driver.memory", SPARK_DRIVER_MEM)
+        .config("spark.executor.memory", SPARK_EXEC_MEM)
+        # Delta extensions
+        .config("spark.sql.extensions",
+                "io.delta.sql.DeltaSparkSessionExtension")
+        .config("spark.sql.catalog.spark_catalog",
+                "org.apache.spark.sql.delta.catalog.DeltaCatalog")
+        # S3A / MinIO
+        .config("spark.hadoop.fs.s3a.endpoint",            MINIO_ENDPOINT)
+        .config("spark.hadoop.fs.s3a.access.key",          MINIO_ACCESS_KEY)
+        .config("spark.hadoop.fs.s3a.secret.key",          MINIO_SECRET_KEY)
+        .config("spark.hadoop.fs.s3a.path.style.access",   "true")
+        .config("spark.hadoop.fs.s3a.impl",
+                "org.apache.hadoop.fs.s3a.S3AFileSystem")
+        .config("spark.hadoop.fs.s3a.aws.credentials.provider",
+                "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider")
+        # Delta + S3A: disable multi-part manifest
+        .config("spark.delta.logStore.class",
+                "org.apache.spark.sql.delta.storage.S3SingleDriverLogStore")
+        # Shuffle / serialization
+        .config("spark.serializer",
+                "org.apache.spark.serializer.KryoSerializer")
+        .config("spark.sql.shuffle.partitions", "8")
+    )
+    return builder.getOrCreate()
+
+
+def load_watermark() -> dict:
+    """Load the processed-files watermark dict from disk."""
+    if os.path.exists(WATERMARK_FILE):
+        try:
+            with open(WATERMARK_FILE, "r") as fh:
+                return json.load(fh)
+        except Exception as exc:
+            log.warning("Could not read watermark file: %s – starting fresh", exc)
+    return {}
+
+
+def save_watermark(watermark: dict) -> None:
+    """Persist the watermark dict to disk."""
+    try:
+        os.makedirs(os.path.dirname(WATERMARK_FILE) or ".", exist_ok=True)
+        with open(WATERMARK_FILE, "w") as fh:
+            json.dump(watermark, fh)
+        log.info("Watermark updated: %d tracked files", len(watermark))
+    except Exception as exc:
+        log.error("Failed to save watermark: %s", exc)
+
+
+def scan_new_files(watermark: dict) -> list:
+    """
+    Walk LANDING_DIR recursively; return paths of *.ndjson files whose
+    mtime is different from the recorded value (new or changed).
+    """
+    new_files = []
+    if not os.path.isdir(LANDING_DIR):
+        log.warning("Landing directory not found: %s", LANDING_DIR)
+        return new_files
+
+    for root, _dirs, files in os.walk(LANDING_DIR):
+        for fname in files:
+            if not fname.endswith(".ndjson"):
+                continue
+            fpath = os.path.join(root, fname)
+            try:
+                mtime = os.path.getmtime(fpath)
+            except OSError:
+                continue
+            if watermark.get(fpath) != mtime:
+                new_files.append((fpath, mtime))
+
+    log.info("Found %d new/changed NDJSON files", len(new_files))
+    return new_files
+
+
+def audit_log(files_processed: int, rows_written: int, status: str, message: str) -> None:
+    """Write a row to audit.ingest_log in PostgreSQL."""
+    if psycopg2 is None:
+        return
+    try:
+        conn = psycopg2.connect(
+            host=PG_HOST, port=PG_PORT, dbname=PG_DB,
+            user=PG_USER, password=PG_PASS,
+            connect_timeout=10,
+        )
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO audit.ingest_log
+                        (job_name, layer, files_processed, rows_written, status, message, logged_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                    """,
+                    ("bronze_ingest", "bronze", files_processed, rows_written, status, message),
+                )
+        conn.close()
+    except Exception as exc:
+        log.error("Audit log write failed: %s", exc)
+
+
+# ---------------------------------------------------------------------------
+# Main ingestion logic
+# ---------------------------------------------------------------------------
+
+def ingest(spark: SparkSession, file_paths: list) -> int:
+    """
+    Read new NDJSON files, parse, and write to Bronze Delta.
+    Returns the number of rows written.
+    """
+    # Read all files as raw text, keeping the input file name
+    df_raw = (
+        spark.read
+        .option("wholetext", "false")
+        .text(file_paths)
+        .withColumn("_ingest_file", F.input_file_name())
+        .withColumn("_ingest_ts",   F.current_timestamp())
+    )
+
+    # Parse each line as JSON – keep payload as a raw JSON string
+    df_parsed = df_raw.select(
+        F.get_json_object(F.col("value"), "$.event_id")         .cast(StringType())  .alias("event_id"),
+        F.get_json_object(F.col("value"), "$.source_system")    .cast(StringType())  .alias("source_system"),
+        F.get_json_object(F.col("value"), "$.event_type")       .cast(StringType())  .alias("event_type"),
+        F.get_json_object(F.col("value"), "$.event_time")       .cast(StringType())  .alias("event_time"),
+        F.get_json_object(F.col("value"), "$.emitted_at")       .cast(StringType())  .alias("emitted_at"),
+        F.get_json_object(F.col("value"), "$.ingest_mode")      .cast(StringType())  .alias("ingest_mode"),
+        F.get_json_object(F.col("value"), "$.schema_version")   .cast(StringType())  .alias("schema_version"),
+        F.get_json_object(F.col("value"), "$.synthetic")        .cast(BooleanType()) .alias("synthetic"),
+        F.get_json_object(F.col("value"), "$.payload")          .cast(StringType())  .alias("payload"),
+        F.col("_ingest_file"),
+        F.col("_ingest_ts"),
+    )
+
+    # Drop lines that failed to parse (no event_id and no source_system)
+    df_valid = df_parsed.filter(
+        F.col("event_id").isNotNull() | F.col("source_system").isNotNull()
+    )
+
+    # Derive partition column `dt` from event_time (format: 2026-11-16T14:30:00...)
+    df_final = df_valid.withColumn(
+        "dt",
+        F.coalesce(
+            F.regexp_extract(F.col("event_time"), r"^(\d{4}-\d{2}-\d{2})", 1),
+            F.date_format(F.current_timestamp(), "yyyy-MM-dd"),
+        )
+    )
+
+    # Repartition by source_system + dt to keep file count manageable
+    df_final = df_final.repartition(F.col("source_system"), F.col("dt"))
+
+    row_count = df_final.count()
+    if row_count == 0:
+        log.info("No valid rows parsed – skipping Delta write")
+        return 0
+
+    (
+        df_final.write
+        .format("delta")
+        .mode("append")
+        .partitionBy("source_system", "dt")
+        .option("mergeSchema", "true")
+        .save(BRONZE_PATH)
+    )
+    log.info("Wrote %d rows to Bronze Delta at %s", row_count, BRONZE_PATH)
+    return row_count
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def main():
+    start = time.time()
+    log.info("=== Bronze Ingest START ===")
+
+    watermark = load_watermark()
+    new_files = scan_new_files(watermark)
+
+    if not new_files:
+        log.info("Nothing new to ingest – exiting cleanly")
+        audit_log(0, 0, "SKIP", "No new files found")
+        return
+
+    file_paths = [fp for fp, _mtime in new_files]
+
+    spark = None
+    rows_written = 0
+    try:
+        spark = get_spark()
+        rows_written = ingest(spark, file_paths)
+
+        # Update watermark only on success
+        for fpath, mtime in new_files:
+            watermark[fpath] = mtime
+        save_watermark(watermark)
+
+        elapsed = time.time() - start
+        msg = f"Processed {len(new_files)} files, {rows_written} rows in {elapsed:.1f}s"
+        log.info(msg)
+        audit_log(len(new_files), rows_written, "OK", msg)
+
+    except Exception as exc:
+        log.exception("Bronze ingest failed: %s", exc)
+        audit_log(len(new_files), 0, "ERROR", str(exc))
+        raise
+    finally:
+        if spark:
+            spark.stop()
+
+    log.info("=== Bronze Ingest END ===")
+
+
+if __name__ == "__main__":
+    main()

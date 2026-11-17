@@ -1,0 +1,53 @@
+# BOC Data Lakehouse - Retention Policy
+# Defines lifecycle and retention intervals across all Medallion tiers
+# Version: 1.0
+
+retention_policies:
+
+  landing_zone:
+    description: "Raw incoming NDJSON micro-batches from BOC Simulator"
+    retention_period: "24 hours"
+    storage_type: "Local filesystem volume"
+    location: "/data/landing"
+    enforcement_mechanism: "Scheduled Python pruner in scheduler.py / governance.py"
+    business_rationale: "Transient landing buffer; ingested into Bronze within 90 seconds"
+
+  bronze:
+    description: "Raw Delta Lake storing verbatim event envelopes and payload strings"
+    retention_period: "7 days"
+    storage_type: "S3-compatible Object Storage (MinIO)"
+    location: "s3a://boclakehouse/bronze/"
+    enforcement_mechanism: "Delta VACUUM RETAIN 168 HOURS"
+    business_rationale: "Audit replay window and disaster-recovery raw event store"
+
+  silver:
+    description: "Cleaned, schema-conformed, PII-masked Delta Lake tables"
+    retention_period: "30 days"
+    storage_type: "S3-compatible Object Storage (MinIO)"
+    location: "s3a://boclakehouse/silver/"
+    enforcement_mechanism: "Delta VACUUM RETAIN 720 HOURS"
+    business_rationale: "Historical feature store for ad-hoc SQL analysis and analytics"
+
+  gold_delta:
+    description: "Aggregated business marts stored in Delta Lake"
+    retention_period: "90 days"
+    storage_type: "S3-compatible Object Storage (MinIO)"
+    location: "s3a://boclakehouse/gold/"
+    enforcement_mechanism: "Delta VACUUM RETAIN 2160 HOURS"
+    business_rationale: "Quarterly business metrics and historical trend reporting"
+
+  gold_postgresql:
+    description: "Gold mart tables replicated into PostgreSQL for BI dashboard serving"
+    retention_period: "90 days"
+    storage_type: "PostgreSQL Database"
+    location: "boc_lakehouse.gold.*"
+    enforcement_mechanism: "DELETE WHERE dt < CURRENT_DATE - 90 (governance.py)"
+    business_rationale: "Fast low-latency queries for executive dashboards in Apache Superset"
+
+  audit_logs:
+    description: "System logs: ingest logs, pipeline runs, and data quality violations"
+    retention_period: "30 days"
+    storage_type: "PostgreSQL Database"
+    location: "boc_lakehouse.audit.*"
+    enforcement_mechanism: "DELETE WHERE logged_at < NOW() - INTERVAL '30 days' (governance.py)"
+    business_rationale: "Operational traceability, compliance audit trail, and SLA metrics"

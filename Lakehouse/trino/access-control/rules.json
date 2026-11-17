@@ -1,0 +1,31 @@
+{
+  "catalogs": [
+    {"user": "admin", "catalog": ".*", "allow": "all"},
+    {"user": "data_engineer", "catalog": ".*", "allow": "read-only"},
+    {"user": "data_engineer", "catalog": "delta", "allow": "all"},
+    {"user": "data_engineer", "catalog": "postgresql", "allow": "all"},
+    {"user": "analyst", "catalog": "delta", "allow": "read-only"},
+    {"user": "analyst", "catalog": "postgresql", "allow": "read-only"},
+    {"user": "risk_officer", "catalog": "delta", "allow": "read-only"},
+    {"user": "risk_officer", "catalog": "postgresql", "allow": "read-only"}
+  ],
+  "schemas": [
+    {"user": "admin", "catalog": ".*", "schema": ".*", "owner": true},
+    {"user": "analyst", "catalog": "delta", "schema": "gold", "owner": false},
+    {"user": "analyst", "catalog": "postgresql", "schema": "gold", "owner": false},
+    {"user": "risk_officer", "catalog": "delta", "schema": "silver", "owner": false},
+    {"user": "risk_officer", "catalog": "delta", "schema": "gold", "owner": false},
+    {"user": "risk_officer", "catalog": "postgresql", "schema": "gold", "owner": false},
+    {"user": "data_engineer", "catalog": ".*", "schema": ".*", "owner": false}
+  ],
+  "tables": [
+    {"user": "admin", "catalog": ".*", "schema": ".*", "table": ".*", "privileges": ["SELECT","INSERT","DELETE","UPDATE","OWNERSHIP"]},
+    {"user": "data_engineer", "catalog": ".*", "schema": ".*", "table": ".*", "privileges": ["SELECT","INSERT"]},
+    {"user": "analyst", "catalog": ".*", "schema": "gold", "table": ".*", "privileges": ["SELECT"]},
+    {"user": "risk_officer", "catalog": "delta", "schema": "silver", "table": "fraud_aml", "privileges": ["SELECT"]},
+    {"user": "risk_officer", "catalog": ".*", "schema": "gold", "table": ".*", "privileges": ["SELECT"]}
+  ],
+  "columns": [
+    {"user": "analyst|risk_officer|data_engineer", "catalog": ".*", "schema": ".*", "table": ".*", "columns": [{"name": "nic", "allow": false}, {"name": "mobile", "allow": false}, {"name": "name", "allow": false}]}
+  ]
+}

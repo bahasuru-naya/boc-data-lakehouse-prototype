@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOC Source Simulator</title>
+<style>
+:root{--bg:#0e1217;--panel:#161c24;--panel2:#1c2430;--line:#2a3441;--ink:#e8ebf0;--mute:#8996a8;--amber:#f0b429;--ok:#3ecf8e;--bad:#ff6b6b;--blue:#5aa9ff;--r:10px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+h1{font-size:16px;margin:0;letter-spacing:.2px}h1 b{color:var(--amber)}
+.banner{font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:20px;padding:2px 10px}
+.sp{flex:1}
+nav{display:flex;gap:2px;padding:0 20px;border-bottom:1px solid var(--line);background:var(--panel);overflow-x:auto}
+nav button{background:none;border:0;color:var(--mute);padding:10px 14px;cursor:pointer;font:inherit;border-bottom:2px solid transparent;white-space:nowrap}
+nav button.on{color:var(--ink);border-color:var(--amber)}
+main{padding:20px;max-width:1500px;margin:0 auto}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.kpi .l{color:var(--mute);font-size:12px}.kpi .v{font-size:24px;font-weight:600;margin-top:2px}.kpi .s{font-size:11px;color:var(--mute)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:16px}
+.panel h3{margin:0 0 10px;font-size:13px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;cursor:pointer;transition:border-color .15s}
+.card:hover{border-color:#3d4b5e}.card.off{opacity:.55}
+.card .t{display:flex;align-items:center;gap:8px;font-weight:600}
+.card .t span.n{flex:1;min-width:0}
+.tag{font-size:10px;padding:1px 7px;border-radius:20px;border:1px solid var(--line);color:var(--mute);font-weight:500}
+.tag.public{color:var(--ok);border-color:#2b6b52}.tag.reported{color:var(--blue);border-color:#2d5a8c}.tag.inferred{color:var(--amber);border-color:#7a5c14}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--mute)}.dot.on{background:var(--ok);box-shadow:0 0 6px var(--ok)}.dot.err{background:var(--bad)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.m{color:var(--mute);font-size:12px}
+.nums{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+.nums div{background:var(--panel2);border-radius:6px;padding:4px 8px}.nums b{display:block;font-size:14px}.nums span{font-size:10px;color:var(--mute)}
+svg.sp{width:100%;height:34px;display:block;margin-top:8px}
+.switch{position:relative;width:34px;height:18px;flex:none}
+.switch input{opacity:0;width:0;height:0}.switch i{position:absolute;inset:0;background:#3a4556;border-radius:20px;transition:.15s;cursor:pointer}
+.switch i:before{content:"";position:absolute;width:14px;height:14px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.15s}
+.switch input:checked+i{background:var(--amber)}.switch input:checked+i:before{transform:translateX(16px)}
+button.b,a.b{background:var(--panel2);border:1px solid var(--line);color:var(--ink);padding:6px 12px;border-radius:8px;cursor:pointer;font:inherit}
+button.b:hover{border-color:#4a5a70}button.pri{background:var(--amber);color:#1a1405;border-color:var(--amber);font-weight:600}button.dan{color:var(--bad)}
+button.sm{padding:3px 9px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+td.r,th.r{text-align:right}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--amber)}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:6px 8px;font:inherit;width:100%}
+input[type=checkbox]{width:auto}label{display:block;font-size:12px;color:var(--mute);margin:8px 0 3px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.three{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chip{border:1px solid var(--line);background:var(--panel);color:var(--mute);border-radius:20px;padding:3px 12px;cursor:pointer;font-size:12px}.chip.on{color:#1a1405;background:var(--amber);border-color:var(--amber)}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:var(--panel);border-left:1px solid var(--line);transform:translateX(100%);transition:.2s;z-index:20;display:flex;flex-direction:column}
+#drawer.open{transform:none;box-shadow:-20px 0 40px #0008}
+#drawer .hd{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+#drawer .bd{padding:6px 18px 18px;overflow:auto;flex:1}#drawer .ft{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:8px}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:14px 0 0;padding:4px 12px 12px}legend{color:var(--amber);font-size:12px;padding:0 6px;font-weight:600}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;max-height:300px;font-size:12px;margin:8px 0 0}
+#tail{height:520px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px}
+#tail div{white-space:pre-wrap;word-break:break-all;border-bottom:1px solid #1b222c;padding:2px 0}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:8px 16px;border-radius:8px;opacity:0;transition:.2s;z-index:50;pointer-events:none}
+#toast.show{opacity:1}
+.hide{display:none!important}
+@media(max-width:700px){.two,.three{grid-template-columns:1fr}.nums{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <h1><b>BOC</b> Source Simulator</h1>
+  <span class="banner">100% synthetic data &middot; unofficial, not affiliated with Bank of Ceylon</span>
+  <span class="sp"></span>
+  <span id="runstate" class="m"></span>
+  <button class="b" id="btnpause"></button>
+  <button class="b" onclick="bulk('start_all')">Enable all</button>
+  <button class="b" onclick="bulk('stop_all')">Disable all</button>
+</header>
+<nav id="nav"></nav>
+<main>
+  <section id="tab-overview"></section>
+  <section id="tab-schedules" class="hide"></section>
+  <section id="tab-endpoints" class="hide"></section>
+  <section id="tab-catalogue" class="hide"></section>
+  <section id="tab-tail" class="hide"></section>
+  <section id="tab-settings" class="hide"></section>
+</main>
+<aside id="drawer"></aside>
+<div id="toast"></div>
+
+<script>
+const TABS=[["overview","Overview"],["schedules","Schedules & batches"],["endpoints","Endpoints & landing zone"],["catalogue","Source catalogue"],["tail","Live tail"],["settings","Settings"]];
+let CFG=null,CAT=[],ST=null,tab="overview",cat="All",editing=null,tailES=null,tailPaused=false;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt=n=>n==null?"-":Number(n).toLocaleString();
+const api=async(p,m="GET",b)=>{const r=await fetch(p,{method:m,headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined});return r.json()};
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove("show"),2200)}
+const meta=id=>CAT.find(s=>s.id==id);
+
+async function loadCfg(){const d=await api("/api/config");CFG=d.config;CAT=d.catalog}
+async function poll(){try{ST=await api("/api/stats");render()}catch(e){}}
+
+function spark(a,color="#f0b429"){const mx=Math.max(1,...a),w=240,h=34;const pts=a.map((v,i)=>`${(i/(a.length-1)*w).toFixed(1)},${(h-2-(v/mx)*(h-6)).toFixed(1)}`).join(" ");
+  return `<svg class="sp" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`}
+function bigchart(a){const mx=Math.max(5,...a)*1.15,w=900,h=160;const pts=a.map((v,i)=>[i/(a.length-1)*w,h-8-(v/mx)*(h-20)]);
+  const line=pts.map(p=>p.join(",")).join(" ");return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:170px" preserveAspectRatio="none">
+  ${[0,.5,1].map(f=>`<line x1="0" x2="${w}" y1="${(h-8-f*(h-20)).toFixed(0)}" y2="${(h-8-f*(h-20)).toFixed(0)}" stroke="#2a3441" stroke-dasharray="3 4"/>`).join("")}
+  <polygon points="0,${h-8} ${line} ${w},${h-8}" fill="#f0b42922"/><polyline points="${line}" fill="none" stroke="#f0b429" stroke-width="2" vector-effect="non-scaling-stroke"/>
+  <text x="6" y="14" fill="#8996a8" font-size="11">${Math.round(mx)} events/s</text><text x="${w-4}" y="${h-1}" text-anchor="end" fill="#8996a8" font-size="11">now</text><text x="6" y="${h-1}" fill="#8996a8" font-size="11">-60s</text></svg>`}
+function cd(ts){if(!ts)return "-";const s=Math.round(ts-ST.now);if(s<=0)return "due";const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h}h ${m}m`:m?`${m}m ${s%60}s`:`${s}s`}
+function ago(iso){if(!iso)return "-";const s=Math.round((Date.now()-new Date(iso))/1000);return s<0?"now":s<60?s+"s ago":s<3600?Math.floor(s/60)+"m ago":Math.floor(s/3600)+"h ago"}
+
+function nav(){ $("#nav").innerHTML=TABS.map(([k,l])=>`<button class="${k==tab?"on":""}" onclick="go('${k}')">${l}</button>`).join("") }
+function go(t){tab=t;TABS.forEach(([k])=>$("#tab-"+k).classList.toggle("hide",k!=t));nav();if(t=="tail")startTail();else stopTail();render(true)}
+
+function render(force){
+  if(!CFG||!ST)return;
+  const g=CFG.global;
+  $("#runstate").innerHTML=ST.running?`<span class="ok">&#9679; generating</span> &middot; load factor ${ST.diurnal_factor}`:`<span class="warn">&#10074;&#10074; paused</span>`;
+  $("#btnpause").textContent=ST.running?"Pause all":"Resume";$("#btnpause").onclick=()=>bulk(ST.running?"pause":"resume");
+  ({overview,schedules,endpoints,catalogue,tail:()=>{},settings})[tab](force);
+}
+
+/* ---------- overview */
+function overview(){
+  const t=ST.totals,on=Object.values(CFG.systems).filter(s=>s.enabled).length;
+  const cats=["All",...new Set(CAT.map(s=>s.category))];
+  let h=`<div class="kpis">
+   <div class="kpi"><div class="l">Throughput</div><div class="v mono">${ST.eps}<span class="m"> ev/s</span></div><div class="s">avg last 5s</div></div>
+   <div class="kpi"><div class="l">Events streamed</div><div class="v mono">${fmt(t.events)}</div><div class="s">since start</div></div>
+   <div class="kpi"><div class="l">Batch uploads</div><div class="v mono">${fmt(t.batches)}</div><div class="s">${fmt(t.batch_records)} records</div></div>
+   <div class="kpi"><div class="l">Deliveries</div><div class="v mono"><span class="ok">${fmt(t.ok)}</span> <span class="${t.fail?"bad":"m"}" style="font-size:16px">/ ${fmt(t.fail)} failed</span></div><div class="s">${t.dropped?fmt(t.dropped)+" dropped (backpressure)":"in-flight "+ST.inflight}</div></div>
+   <div class="kpi"><div class="l">Landing zone</div><div class="v mono">${ST.landing_mb}<span class="m"> MB</span></div><div class="s">cap ${ST.landing_cap_mb} MB</div></div>
+   <div class="kpi"><div class="l">Systems active</div><div class="v mono">${on}<span class="m"> / ${CAT.length}</span></div><div class="s">click a card to configure</div></div></div>
+   <div class="panel"><h3>Total event throughput (last 60 s)</h3>${bigchart(ST.series)}</div>
+   <div class="chips">${cats.map(c=>`<span class="chip ${c==cat?"on":""}" onclick="cat='${c}';render()">${c}</span>`).join("")}</div><div class="grid">`;
+  for(const m of CAT){ if(cat!="All"&&m.category!=cat)continue;
+    const sc=CFG.systems[m.id],s=ST.systems[m.id];
+    const live=ST.running&&sc.enabled&&sc.stream.enabled&&sc.stream.rate>0;
+    h+=`<div class="card ${sc.enabled?"":"off"}" onclick="edit('${m.id}')">
+     <div class="t"><span class="dot ${s.last_error&&s.fail?"err":live?"on":""}"></span><span class="n">${esc(m.name)}</span>
+       <label class="switch" onclick="event.stopPropagation()"><input type="checkbox" ${sc.enabled?"checked":""} onchange="toggle('${m.id}',this.checked)"><i></i></label></div>
+     <div class="row m" style="margin-top:4px"><span class="tag">${m.category}</span><span class="tag ${m.basis}">${m.basis}</span><span>${sc.stream.enabled?`target ${sc.stream.rate}/s`:"batch only"}</span></div>
+     ${spark(s.series)}
+     <div class="nums"><div><b class="mono">${s.eps}</b><span>ev/s</span></div><div><b class="mono">${fmt(s.events)}</b><span>events</span></div><div><b class="mono">${fmt(s.batches)}</b><span>batches</span></div><div><b class="mono ${s.fail?"bad":""}">${fmt(s.fail)}</b><span>failed</span></div></div>
+     <div class="row m" style="margin-top:8px"><span>next batch: ${sc.batch.enabled&&sc.enabled?cd(s.next_batch_ts):"-"}</span><span class="sp" style="flex:1"></span>
+       <button class="b sm" onclick="event.stopPropagation();runBatch('${m.id}')" ${s.batch_running?"disabled":""}>${s.batch_running?"running...":"Run batch now"}</button></div></div>`}
+  $("#tab-overview").innerHTML=h+"</div>";
+}
+
+/* ---------- schedules */
+function schedules(){
+  let h=`<div class="panel"><h3>Batch schedule per system</h3><table><tr><th>System</th><th>On</th><th>Schedule</th><th>Dataset</th><th class="r">Size</th><th>Format</th><th>Last run</th><th>Next run</th><th></th></tr>`;
+  for(const m of CAT){const b=CFG.systems[m.id].batch,s=ST.systems[m.id];
+    const sch=b.schedule_type=="interval"?`every ${b.interval_sec>=3600?(b.interval_sec/3600)+" h":b.interval_sec>=60?(b.interval_sec/60)+" min":b.interval_sec+" s"}`:b.schedule_type=="daily"?`daily ${b.daily_at} (Colombo)`:"manual";
+    h+=`<tr><td><a href="#" onclick="edit('${m.id}');return false" style="color:var(--ink)">${esc(m.name)}</a></td><td>${b.enabled?'<span class="ok">yes</span>':'<span class="m">no</span>'}</td><td>${sch}</td><td class="mono">${esc(b.dataset)}</td><td class="r mono">${fmt(b.size)}</td><td>${b.format}</td>
+     <td>${ago(s.last_batch)} ${s.last_batch_status?`<span class="${s.last_batch_status=="OK"?"ok":"bad"}">${s.last_batch_status}</span>`:""}</td><td class="mono">${b.enabled&&CFG.systems[m.id].enabled?cd(s.next_batch_ts):"-"}</td>
+     <td><button class="b sm" onclick="runBatch('${m.id}')" ${s.batch_running?"disabled":""}>Run now</button></td></tr>`}
+  h+=`</table><p class="m">Demo defaults run every 3 minutes so you can watch uploads land. For a realistic profile switch systems to <b>daily</b> at e.g. 23:30 (end-of-day files) via the editor.</p></div>
+  <div class="panel"><h3>Recent batch runs</h3><table><tr><th>Started</th><th>System</th><th>Dataset</th><th>Trigger</th><th class="r">Records</th><th class="r">KB</th><th class="r">ms</th><th>Status</th><th>Detail</th></tr>`;
+  for(const r of ST.history)h+=`<tr><td class="mono">${esc(r.started.slice(11,19))}</td><td>${esc(r.system)}</td><td class="mono">${esc(r.dataset)}</td><td>${r.manual?"manual":"schedule"}</td><td class="r mono">${fmt(r.records)}</td><td class="r mono">${(r.bytes/1024).toFixed(1)}</td><td class="r mono">${r.duration_ms||""}</td><td class="${r.status=="OK"?"ok":r.status=="FAILED"?"bad":"warn"}">${r.status}</td><td class="m">${esc(r.detail)}</td></tr>`;
+  $("#tab-schedules").innerHTML=h+(ST.history.length?"":`<tr><td colspan="9" class="m">No batches yet.</td></tr>`)+"</table></div>";
+}
+
+/* ---------- endpoints */
+async function endpoints(force){
+  if(!force&&$("#tab-endpoints").dataset.t&&Date.now()-$("#tab-endpoints").dataset.t<3000)return;
+  $("#tab-endpoints").dataset.t=Date.now();
+  const L=await api("/api/landing");
+  let h=`<div class="panel"><h3>Where each system sends its data</h3><table><tr><th>System</th><th>Type</th><th>Stream endpoint</th><th>Batch endpoint</th><th class="r">Sent OK</th><th class="r">Failed</th><th class="r">Sink recv (records)</th><th>Last error</th><th></th></tr>`;
+  for(const m of CAT){const e=CFG.systems[m.id].endpoint,s=ST.systems[m.id],k=ST.sinks[m.id];
+    h+=`<tr><td><a href="#" onclick="edit('${m.id}');return false" style="color:var(--ink)">${esc(m.name)}</a></td><td>${e.type}</td>
+    <td class="mono" style="max-width:260px;word-break:break-all">${e.type=="file"?esc(e.file_dir||"(lake landing zone)"):esc(e.url)}</td><td class="mono m" style="max-width:200px;word-break:break-all">${e.type=="file"?"":esc(e.batch_url||"same as stream")}</td>
+    <td class="r mono ok">${fmt(s.ok)}</td><td class="r mono ${s.fail?"bad":""}">${fmt(s.fail)}</td><td class="r mono">${k?fmt(k.records):"-"}</td><td class="m" style="max-width:240px;word-break:break-all">${esc(s.last_error||"")}</td>
+    <td><button class="b sm" onclick="testEp('${m.id}')">Test</button></td></tr>`}
+  h+=`</table></div><div class="panel"><h3>Lake landing zone (built-in sink)</h3><p class="m">Root: <code>${esc(L.root)}</code> &middot; ${(L.bytes/1e6).toFixed(1)} MB used of ${CFG.global.landing_cap_mb} MB cap. Layout, ready for Spark / Autoloader / Iceberg / Delta ingestion:</p>
+  <pre>landing/&lt;system&gt;/stream/dt=YYYY-MM-DD/hh=HH/mmMM.ndjson            (streaming micro-batches, appended)
+landing/&lt;system&gt;/batch/&lt;dataset&gt;/dt=YYYY-MM-DD/hh=HH/&lt;dataset&gt;-&lt;timestamp&gt;.{json|ndjson|csv}</pre>
+  <table><tr><th>System</th><th class="r">Files</th><th class="r">Size (MB)</th></tr>${Object.entries(L.systems).sort().map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r mono">${fmt(v.files)}</td><td class="r mono">${(v.bytes/1e6).toFixed(2)}</td></tr>`).join("")||'<tr><td colspan="3" class="m">Empty</td></tr>'}</table>
+  <p><button class="b dan" onclick="clearLake()">Clear landing zone</button></p></div>`;
+  $("#tab-endpoints").innerHTML=h;
+}
+async function testEp(id){toast("Testing...");const r=await api(`/api/systems/${id}/action`,"POST",{action:"test_endpoint"});toast(r.ok?"Endpoint OK: "+r.detail:"Failed: "+r.detail)}
+async function clearLake(){if(!confirm("Delete all files in the landing zone?"))return;await api("/api/landing/clear","POST",{});toast("Landing zone cleared");endpoints(true)}
+
+/* ---------- catalogue */
+function catalogue(){
+  if($("#tab-catalogue").dataset.done)return;$("#tab-catalogue").dataset.done=1;
+  let h=`<div class="panel"><h3>${CAT.length} simulated source systems</h3><p class="m">Evidence key: <span class="tag public">public</span> stated by BOC / vendor / press &middot; <span class="tag reported">reported</span> third-party report, unverified &middot; <span class="tag inferred">inferred</span> typical for a bank of this size. Real internals are not public; payload schemas are my own realistic approximations.</p><table><tr><th>System</th><th>Category</th><th>Technology / vendor</th><th>Evidence</th><th>Event types (stream)</th><th>Batch datasets</th></tr>`;
+  for(const m of CAT)h+=`<tr><td><b>${esc(m.name)}</b><div class="m">${esc(m.note)}</div></td><td>${m.category}</td><td>${esc(m.vendor)}</td><td><span class="tag ${m.basis}">${m.basis}</span></td>
+   <td class="mono m">${Object.keys(m.events).join(", ")}</td><td class="mono m">${m.datasets.join(", ")}</td></tr>`;
+  $("#tab-catalogue").innerHTML=h+`</table></div>`;
+}
+
+/* ---------- live tail */
+function tailUI(){ $("#tab-tail").innerHTML=`<div class="panel"><h3>Live event tail (server-sent events)</h3><div class="row"><select id="tsys" style="width:260px" onchange="startTail()"><option value="all">All systems</option>${CAT.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select>
+  <input id="tfilter" placeholder="filter text..." style="width:220px"><button class="b" onclick="tailPaused=!tailPaused;this.textContent=tailPaused?'Resume view':'Freeze view'">Freeze view</button><button class="b" onclick="$('#tail').innerHTML=''">Clear</button>
+  <span class="m">Also available to your own consumers: <code>GET /api/stream?system=&lt;id|all&gt;</code></span></div><div id="tail" class="mono" style="margin-top:10px"></div></div>`}
+function startTail(){stopTail();if(!$("#tsys"))tailUI();const sys=$("#tsys").value;tailES=new EventSource("/api/stream?system="+sys);
+  tailES.onmessage=e=>{if(tailPaused)return;const f=$("#tfilter").value.toLowerCase();if(f&&!e.data.toLowerCase().includes(f))return;const box=$("#tail");const d=document.createElement("div");d.textContent=e.data;box.prepend(d);while(box.children.length>200)box.lastChild.remove()}}
+function stopTail(){if(tailES){tailES.close();tailES=null}}
+
+/* ---------- settings */
+function settings(force){
+  if(!force&&$("#tab-settings").dataset.done)return;$("#tab-settings").dataset.done=1;const g=CFG.global;
+  $("#tab-settings").innerHTML=`<div class="panel" style="max-width:700px"><h3>Global settings</h3>
+  <label>Rate multiplier (scales every system's streaming rate): <b id="rmv">${g.rate_multiplier}</b>x</label><input type="range" id="g_rm" min="0" max="20" step="0.1" value="${g.rate_multiplier}" oninput="$('#rmv').textContent=this.value">
+  <label><input type="checkbox" id="g_di" ${g.diurnal?"checked":""}> Realistic daily pattern (Colombo time: quiet nights, mid-morning/late-afternoon peaks, month-end salary spike, quieter weekends)</label>
+  <div class="two"><div><label>Random seed</label><input type="number" id="g_seed" value="${g.seed}"></div><div><label>Customer pool size (accounts, cards, NICs)</label><input type="number" id="g_pool" value="${g.pool_size}"></div></div>
+  <p class="m">Changing seed or pool size regenerates the synthetic customer/account/card population (running balances reset).</p>
+  <label>Landing-zone size cap (MB) - built-in sink returns HTTP 507 beyond this</label><input type="number" id="g_cap" value="${g.landing_cap_mb}">
+  <p style="margin-top:14px"><button class="b pri" onclick="saveGlobal()">Save settings</button> <button class="b dan" onclick="resetAll()">Reset everything to defaults</button></p></div>
+  <div class="panel" style="max-width:700px"><h3>Plugging in your lakehouse</h3><p class="m">In each system's editor, point <b>endpoint URL</b> at your ingestion layer - e.g. a Kafka REST Proxy topic URL, an S3-compatible/MinIO gateway, NiFi <code>ListenHTTP</code>, an Azure Event Hub / Databricks ingestion URL - and add an auth header if needed. Streaming posts NDJSON micro-batches with headers <code>X-BOC-Source</code>, <code>X-BOC-Mode</code>, <code>X-BOC-Records</code>. Or choose <b>file</b> type to write straight into a folder your Spark/Autoloader job watches.</p></div>`}
+async function saveGlobal(){await api("/api/global","PUT",{rate_multiplier:+$("#g_rm").value,diurnal:$("#g_di").checked,seed:+$("#g_seed").value,pool_size:+$("#g_pool").value,landing_cap_mb:+$("#g_cap").value});await loadCfg();toast("Saved")}
+async function resetAll(){if(!confirm("Reset all systems and settings to defaults?"))return;await api("/api/reset","POST",{});await loadCfg();$("#tab-settings").dataset.done="";toast("Reset")}
+
+/* ---------- actions */
+async function bulk(a){await api("/api/bulk","POST",{action:a});await loadCfg();poll()}
+async function toggle(id,on){await api(`/api/systems/${id}/action`,"POST",{action:on?"start":"stop"});CFG.systems[id].enabled=on;poll()}
+async function runBatch(id){const r=await api(`/api/systems/${id}/action`,"POST",{action:"run_batch"});toast(r.started?"Batch started":"Batch already running");setTimeout(poll,600)}
+
+/* ---------- editor drawer */
+function field(label,id,val,type="text",extra=""){return `<div><label>${label}</label><input id="${id}" type="${type}" value="${esc(val)}" ${extra}></div>`}
+function sel(label,id,val,opts){return `<div><label>${label}</label><select id="${id}">${opts.map(o=>`<option ${o==val?"selected":""}>${o}</option>`).join("")}</select></div>`}
+function edit(id){editing=id;const m=meta(id),c=CFG.systems[id];
+  $("#drawer").innerHTML=`<div class="hd"><div style="flex:1"><b>${esc(m.name)}</b><div class="m">${esc(m.vendor)} &middot; <span class="tag ${m.basis}">${m.basis}</span></div></div><button class="b sm" onclick="closeEd()">Close</button></div>
+  <div class="bd"><p class="m">${esc(m.note)}</p>
+  <label><input type="checkbox" id="e_en" ${c.enabled?"checked":""}> System enabled</label>
+  <fieldset><legend>Real-time streaming</legend><label><input type="checkbox" id="s_en" ${c.stream.enabled?"checked":""}> Stream events</label>
+   <div class="three">${field("Rate (events/s)","s_rate",c.stream.rate,"number",'step="0.1" min="0"')}${field("Flush every (ms)","s_fl",c.stream.flush_ms,"number")}${field("Max records / POST","s_mb",c.stream.max_batch,"number")}</div></fieldset>
+  <fieldset><legend>Event mix (relative weights, 0 = off)</legend><div class="two">${Object.entries(c.weights).map(([k,v])=>field(k,"w_"+k,v,"number",'step="0.5" min="0"')).join("")}</div></fieldset>
+  <fieldset><legend>Scheduled batch upload</legend><label><input type="checkbox" id="b_en" ${c.batch.enabled?"checked":""}> Batch enabled</label>
+   <div class="two">${sel("Schedule","b_st",c.batch.schedule_type,["interval","daily","manual"])}${sel("Dataset","b_ds",c.batch.dataset,m.datasets)}</div>
+   <div class="three">${field("Every (seconds)","b_iv",c.batch.interval_sec,"number")}${field("Daily at (HH:MM Colombo)","b_da",c.batch.daily_at)}${field("Records per batch","b_sz",c.batch.size,"number")}</div>
+   <div class="two">${sel("File format","b_fm",c.batch.format,["ndjson","json","csv"])}</div></fieldset>
+  <fieldset><legend>Endpoint</legend><div class="two">${sel("Type","e_ty",c.endpoint.type,["http","file"])}</div>
+   ${field("Stream URL (HTTP POST)","e_url",c.endpoint.url)}${field("Batch URL (blank = same as stream)","e_burl",c.endpoint.batch_url)}${field("Folder (type=file; blank = lake landing zone)","e_dir",c.endpoint.file_dir)}
+   <div class="two">${field("Auth header name","e_ah",c.endpoint.auth_header,"text",'placeholder="Authorization"')}${field("Auth header value","e_av",c.endpoint.auth_value,"text",'placeholder="Bearer ..."')}</div>
+   <label>Extra headers (JSON)</label><textarea id="e_hd" rows="2">${esc(JSON.stringify(c.endpoint.headers))}</textarea></fieldset>
+  <fieldset><legend>Data-quality faults (for testing your lakehouse)</legend><div class="two">${field("Malformed fields %","q_m",c.quality.malformed_pct,"number",'step="0.1"')}${field("Duplicate records %","q_d",c.quality.duplicate_pct,"number",'step="0.1"')}${field("Late-arriving %","q_l",c.quality.late_pct,"number",'step="0.1"')}${field("Max lateness (min)","q_lm",c.quality.late_max_min,"number")}</div></fieldset>
+  <div class="row" style="margin-top:12px"><button class="b" onclick="preview('stream')">Preview stream sample</button><button class="b" onclick="preview('batch')">Preview batch sample</button></div><pre id="pv" class="hide"></pre></div>
+  <div class="ft"><button class="b pri" onclick="saveEd()">Save changes</button><button class="b" onclick="runBatch('${id}')">Run batch now</button><button class="b" onclick="testEp('${id}')">Test endpoint</button></div>`;
+  $("#drawer").classList.add("open")}
+function closeEd(){$("#drawer").classList.remove("open");editing=null}
+async function saveEd(){const id=editing,v=i=>$("#"+i).value,ch=i=>$("#"+i).checked;let hd={};try{hd=JSON.parse(v("e_hd")||"{}")}catch(e){return toast("Extra headers must be valid JSON")}
+  const w={};for(const k of Object.keys(CFG.systems[id].weights))w[k]=+v("w_"+k);
+  const body={enabled:ch("e_en"),stream:{enabled:ch("s_en"),rate:+v("s_rate"),flush_ms:+v("s_fl"),max_batch:+v("s_mb")},weights:w,
+   batch:{enabled:ch("b_en"),schedule_type:v("b_st"),dataset:v("b_ds"),interval_sec:+v("b_iv"),daily_at:v("b_da"),size:+v("b_sz"),format:v("b_fm")},
+   endpoint:{type:v("e_ty"),url:v("e_url"),batch_url:v("e_burl"),file_dir:v("e_dir"),auth_header:v("e_ah"),auth_value:v("e_av"),headers:hd},
+   quality:{malformed_pct:+v("q_m"),duplicate_pct:+v("q_d"),late_pct:+v("q_l"),late_max_min:+v("q_lm")}};
+  const r=await api("/api/systems/"+id,"PUT",body);if(r.error)return toast("Error: "+r.error);CFG.systems[id]=r;toast("Saved");poll()}
+async function preview(mode){const r=await api(`/api/preview/${editing}?mode=${mode}&n=2`);const p=$("#pv");p.classList.remove("hide");p.textContent=JSON.stringify(r,null,2)}
+
+document.addEventListener("keydown",e=>{if(e.key=="Escape")closeEd()});
+(async()=>{await loadCfg();nav();tailUI();await poll();setInterval(poll,1000)})();
+</script>
+</body>
+</html>

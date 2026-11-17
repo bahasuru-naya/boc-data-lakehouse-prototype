@@ -1,0 +1,80 @@
+# BOC Data Lakehouse - Access Control Matrix
+# Role-based access control (RBAC) mapping across catalogs, schemas, and columns
+# Version: 1.0
+
+roles:
+
+  admin:
+    role_name: "Platform Administrator"
+    description: "Full administrative and schema modification rights across all tiers"
+    catalogs:
+      - delta
+      - postgresql
+    schemas:
+      - bronze
+      - silver
+      - gold
+      - audit
+      - public
+    allowed_operations: [SELECT, INSERT, UPDATE, DELETE, CREATE, DROP]
+    pii_direct_access: true
+    pii_masking_applied: false
+
+  data_engineer:
+    role_name: "Data Engineer"
+    description: "Pipeline development, debugging, and data processing access"
+    catalogs:
+      - delta
+      - postgresql
+    schemas:
+      - bronze
+      - silver
+      - gold
+      - audit
+    allowed_operations: [SELECT, INSERT, UPDATE]
+    pii_direct_access: false
+    pii_masking_applied: true
+    denied_columns:
+      - nic
+      - mobile
+      - name
+      - card_token
+
+  analyst:
+    role_name: "Business Analyst"
+    description: "Read-only access to analytical Gold marts in Delta and PostgreSQL"
+    catalogs:
+      - delta
+      - postgresql
+    schemas:
+      - gold
+    allowed_operations: [SELECT]
+    pii_direct_access: false
+    pii_masking_applied: true
+    denied_columns:
+      - nic
+      - mobile
+      - name
+      - card_token
+      - auth_code
+      - bin
+      - last4
+
+  risk_officer:
+    role_name: "Risk & Compliance Officer"
+    description: "Read access to Fraud/AML Silver tables and all analytical Gold marts"
+    catalogs:
+      - delta
+      - postgresql
+    schemas:
+      - gold
+    tables:
+      - "delta.silver.fraud_aml"
+    allowed_operations: [SELECT]
+    pii_direct_access: false
+    pii_masking_applied: true
+    denied_columns:
+      - nic
+      - mobile
+      - name
+      - card_token

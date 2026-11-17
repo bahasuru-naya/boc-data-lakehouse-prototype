@@ -1,0 +1,138 @@
+# BOC Data Lakehouse - Data Lineage Map
+# Source-to-Target mapping and transformation specifications for all 10 Gold Marts
+# Version: 1.0
+
+gold_lineage:
+
+  gold.txn_volume_hourly:
+    description: "Aggregated hourly transaction counts and volume across channels"
+    sources:
+      - system: core_banking
+        layer: silver
+        fields: [dt, event_time, p_amount, p_channel, event_type]
+      - system: teller
+        layer: silver
+        fields: [dt, event_time, p_amount, event_type]
+      - system: mobile_flex
+        layer: silver
+        fields: [dt, event_time, p_amount, event_type]
+    transformations:
+      - "Extract hour_of_day from event_time"
+      - "Group by dt, hour_of_day, source_system, channel, event_type"
+      - "Aggregate: count(*) as txn_count, sum(p_amount) as total_amount, avg(p_amount) as avg_amount"
+    target_columns: [dt, hour_of_day, source_system, channel, event_type, txn_count, total_amount, avg_amount, _lineage_job_id, _lineage_processed_at]
+
+  gold.atm_health_snapshot:
+    description: "Operational status and cash replenishment levels for all ATMs, CDMs, CRMs"
+    sources:
+      - system: atm_network
+        layer: silver
+        fields: [dt, event_time, p_atm_id, p_atm_type, p_state, p_cash_level_pct, p_branch_code]
+    transformations:
+      - "Extract hour_of_day from event_time"
+      - "Group by dt, hour_of_day, atm_id"
+      - "Aggregate latest state, cash_level_pct, branch_code"
+    target_columns: [dt, hour_of_day, atm_id, atm_type, state, cash_level_pct, branch_code, _lineage_job_id, _lineage_processed_at]
+
+  gold.card_auth_summary:
+    description: "Card authorization volume, approval rates, and amounts by card brand"
+    sources:
+      - system: cards
+        layer: silver
+        fields: [dt, p_network, p_card_type, p_entry_mode, p_response_code, p_amount]
+    transformations:
+      - "Filter cards authorization events"
+      - "Group by dt, network, card_type, entry_mode"
+      - "Compute approval_rate = sum(approved) / count(*)"
+    target_columns: [dt, network, card_type, entry_mode, total_auths, approved_count, approval_rate, avg_amount, _lineage_job_id, _lineage_processed_at]
+
+  gold.customer_360:
+    description: "Unified customer profile joining KYC and lending data"
+    sources:
+      - system: customer_kyc
+        layer: silver
+        fields: [dt, masked_customer_id, p_segment, p_district, p_language, p_status, p_account_count]
+      - system: lending
+        layer: silver
+        fields: [dt, masked_customer_id, p_loan_id]
+    transformations:
+      - "Join customer_kyc with lending on masked_customer_id"
+      - "Pseudonymize direct identifiers using HMAC-SHA256"
+      - "Compute loan_count per customer"
+    target_columns: [dt, masked_customer_id, segment, district, language, account_count, kyc_status, risk_rating, loan_count, _lineage_job_id, _lineage_processed_at]
+
+  gold.fx_rates_latest:
+    description: "Real-time foreign currency exchange rate board"
+    sources:
+      - system: treasury
+        layer: silver
+        fields: [dt, p_pair, p_buy, p_sell, p_mid, p_source]
+    transformations:
+      - "Filter treasury fx_rate_update events"
+      - "Group by dt, currency pair"
+      - "Aggregate latest buy, sell, and mid rates"
+    target_columns: [dt, pair, buy, sell, mid, source, _lineage_job_id, _lineage_processed_at]
+
+  gold.fraud_alert_dashboard:
+    description: "Fraud alerts, investigated cases, and Suspicious Transaction Reports (STR)"
+    sources:
+      - system: fraud_aml
+        layer: silver
+        fields: [dt, event_time, event_type, p_severity, p_rule_id]
+    transformations:
+      - "Extract hour_of_day from event_time"
+      - "Group by dt, hour_of_day, severity"
+      - "Count alerts, cases opened, and STRs filed"
+    target_columns: [dt, hour_of_day, severity, alert_count, case_count, str_count, top_rule, _lineage_job_id, _lineage_processed_at]
+
+  gold.interbank_net_positions:
+    description: "Multilateral net settlement positions with other Sri Lankan commercial banks"
+    sources:
+      - system: interbank
+        layer: silver
+        fields: [dt, p_counter_bank, p_direction, p_amount]
+    transformations:
+      - "Group by dt, counter_bank"
+      - "Compute cefts_out_total = sum(amount WHERE direction='OUT')"
+      - "Compute cefts_in_total = sum(amount WHERE direction='IN')"
+      - "Compute net_position = in_total - out_total"
+    target_columns: [dt, counter_bank, cefts_out_total, cefts_in_total, net_position, txn_count, _lineage_job_id, _lineage_processed_at]
+
+  gold.channel_usage_daily:
+    description: "Active users, sessions, and digital error rates for BOC Mobile & Internet Banking"
+    sources:
+      - system: mobile_flex
+        layer: silver
+        fields: [dt, p_feature, p_sessions, p_unique_users, p_failures]
+      - system: internet_banking
+        layer: silver
+        fields: [dt, p_feature, p_sessions, p_unique_users, p_failures]
+    transformations:
+      - "Union digital channel batches"
+      - "Group by dt, source_system, feature"
+      - "Compute failure_rate = sum(failures) / sum(sessions)"
+    target_columns: [dt, source_system, feature, sessions, unique_users, failures, failure_rate, _lineage_job_id, _lineage_processed_at]
+
+  gold.lending_portfolio:
+    description: "Loan distribution across products, IFRS-9 stages, and days-past-due buckets"
+    sources:
+      - system: lending
+        layer: silver
+        fields: [dt, p_product, p_dpd_bucket, p_outstanding, p_stage_ifrs9]
+    transformations:
+      - "Filter loan portfolio snapshots"
+      - "Group by dt, product, dpd_bucket"
+      - "Aggregate total outstanding and count by IFRS-9 stages (1, 2, 3)"
+    target_columns: [dt, product, dpd_bucket, loan_count, total_outstanding, avg_outstanding, stage_1_count, stage_2_count, stage_3_count, _lineage_job_id, _lineage_processed_at]
+
+  gold.remittance_inflows:
+    description: "Foreign currency remittances by sending country and currency code"
+    sources:
+      - system: trade_finance
+        layer: silver
+        fields: [dt, p_sender_country, p_currency, p_amount_fcy, p_amount_lkr, p_rate]
+    transformations:
+      - "Filter inward remittance transactions"
+      - "Group by dt, sender_country, currency"
+      - "Aggregate total foreign currency and LKR converted totals"
+    target_columns: [dt, sender_country, currency, txn_count, total_fcy, total_lkr, avg_rate, _lineage_job_id, _lineage_processed_at]

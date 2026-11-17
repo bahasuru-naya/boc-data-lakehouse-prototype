@@ -1,0 +1,185 @@
+# BOC Data Lakehouse - Data Contracts
+# Schema validation, required fields, and value constraints across 16 source systems
+# Version: 1.0
+
+contracts:
+
+  core_banking:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [txn_id, account_no, dr_cr, amount, currency, channel]
+    value_constraints:
+      amount: "gt:0"
+      dr_cr: "in:DR,CR"
+      currency: "in:LKR,USD,EUR,GBP"
+    field_types:
+      amount: double
+      balance_after: double
+      dr_cr: string
+
+  teller:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [teller_txn_id, branch_code, teller_id, amount]
+    value_constraints:
+      amount: "gt:0"
+    field_types:
+      amount: double
+
+  mobile_flex:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [session_id]
+    value_constraints:
+      device_os: "in:Android,iOS"
+    field_types:
+      amount: double
+      sessions: integer
+      unique_users: integer
+
+  internet_banking:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [session_id]
+    field_types:
+      amount: double
+      sessions: integer
+      unique_users: integer
+
+  cflex_corporate:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [corp_id]
+    field_types:
+      total_amount: double
+      lines: integer
+
+  atm_network:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [atm_id]
+    value_constraints:
+      response_code: "in:00,51,55,91,14,05,57,96"
+    field_types:
+      amount: double
+      approved: boolean
+      cash_level_pct: integer
+
+  cards:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [card_token]
+    value_constraints:
+      network: "in:VISA,MASTERCARD"
+    field_types:
+      amount: double
+      mcc: integer
+
+  ipg:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [order_id, merchant]
+    field_types:
+      amount: double
+
+  boc_connect:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [agent_id]
+    field_types:
+      amount: double
+      commission: double
+
+  interbank:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [counter_bank]
+    field_types:
+      amount: double
+
+  treasury:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [deal_id]
+    field_types:
+      notional: double
+      rate: double
+      buy: double
+      sell: double
+      mid: double
+
+  trade_finance:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [currency]
+    field_types:
+      amount_fcy: double
+      amount_lkr: double
+      rate: double
+
+  lending:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [product]
+    field_types:
+      amount: double
+      outstanding: double
+      tenor_months: integer
+      bureau_score: integer
+
+  fraud_aml:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [severity]
+    value_constraints:
+      severity: "in:LOW,MEDIUM,HIGH"
+    field_types:
+      risk_score: integer
+
+  customer_kyc:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [customer_id]
+    field_types:
+      account_count: integer
+
+  contact_center:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [call_id]
+    field_types:
+      wait_sec: integer
+      duration_sec: integer
+
+  digi_centre:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [kiosk_id]
+    field_types:
+      footfall: integer
+
+  infra_logs:
+    schema_version: "1.0"
+    ingest_modes: [stream, batch]
+    required_envelope: [event_id, source_system, event_type, event_time]
+    payload_required: [source_system]
+    field_types:
+      cpu_pct: double
+      mem_pct: double

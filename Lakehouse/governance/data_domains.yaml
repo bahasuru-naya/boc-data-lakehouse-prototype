@@ -1,0 +1,137 @@
+# BOC Data Lakehouse - Data Domains
+# Defines the six core data domains across Bank of Ceylon systems
+# Version: 1.0
+# Last Updated: 2026-11-16
+
+data_domains:
+
+  retail_banking:
+    name: "Retail Banking"
+    description: >
+      Core retail banking operations including deposit accounts, teller transactions,
+      and digital banking channels (mobile and internet banking). Covers all
+      customer-facing transactional data for individual and small-business accounts.
+    owner: "Retail Banking Division"
+    source_systems:
+      - core_banking
+      - teller
+      - mobile_flex
+      - internet_banking
+    regulatory_relevance:
+      - "Central Bank of Sri Lanka (CBSL) Banking Act No. 30 of 1988"
+      - "CBSL Direction on Customer Due Diligence (CDD)"
+      - "CBSL Direction on Electronic Fund Transfers"
+      - "Consumer Protection Act No. 9 of 2003"
+      - "FATF Recommendations for retail banking"
+    data_classification: "CONFIDENTIAL"
+    pii_risk: HIGH
+    volume_estimate: "High — primary transaction source, ~60% of event volume"
+
+  cards_payments:
+    name: "Cards & Payments"
+    description: >
+      Credit and debit card operations, payment gateway interactions, and ATM
+      network transactions. Includes card issuance, authorization, settlement,
+      chargebacks, and ATM cash dispensing events across the BOC ATM estate.
+    owner: "Cards & Payments Division"
+    source_systems:
+      - cards
+      - ipg
+      - atm_network
+    regulatory_relevance:
+      - "Payment Card Industry Data Security Standard (PCI-DSS v4.0)"
+      - "CBSL Payment and Settlement Systems Act No. 28 of 2005"
+      - "CBSL Directions on Card Payment Security"
+      - "VISA/Mastercard Network Operating Rules"
+      - "CBSL Real-Time Gross Settlement (RTGS) guidelines"
+    data_classification: "CONFIDENTIAL"
+    pii_risk: HIGH
+    volume_estimate: "Medium-High — card and ATM events, ~25% of event volume"
+
+  risk_compliance:
+    name: "Risk & Compliance"
+    description: >
+      Fraud detection, Anti-Money Laundering (AML), and Know-Your-Customer (KYC)
+      compliance data. Captures suspicious transaction flags, customer risk scores,
+      sanctions screening results, and regulatory reporting triggers under CBSL
+      AML/CFT directives.
+    owner: "Risk Management & Compliance Division"
+    source_systems:
+      - fraud_aml
+      - customer_kyc
+    regulatory_relevance:
+      - "CBSL AML/CFT Direction No. 1 of 2023 (Anti-Money Laundering)"
+      - "Financial Transactions Reporting Act (FTRA) No. 6 of 2006"
+      - "CBSL Customer Due Diligence Direction No. 1 of 2016"
+      - "FATF Recommendation 10 — Customer Due Diligence"
+      - "FATF Recommendation 20 — Reporting of Suspicious Transactions"
+      - "UN Security Council Sanctions List compliance"
+      - "Proceeds of Crime Act No. 27 of 2019"
+    data_classification: "RESTRICTED"
+    pii_risk: CRITICAL
+    volume_estimate: "Low-Medium — compliance events, ~5% of event volume"
+
+  treasury_markets:
+    name: "Treasury & Markets"
+    description: >
+      Treasury operations covering foreign exchange, money market instruments,
+      government securities, and trade finance. Includes interbank lending/borrowing,
+      FX spot and forward deals, and letter of credit processing.
+    owner: "Treasury & Financial Markets Division"
+    source_systems:
+      - treasury
+      - trade_finance
+      - interbank
+    regulatory_relevance:
+      - "CBSL Foreign Exchange Act No. 12 of 2017"
+      - "CBSL Direction on Capital Requirements (Basel III)"
+      - "CBSL Direction on Liquidity Coverage Ratio (LCR)"
+      - "CBSL Government Securities Regulations"
+      - "CBSL Directions on Permitted Transactions"
+      - "International Chamber of Commerce (ICC) UCP 600 — Letters of Credit"
+    data_classification: "RESTRICTED"
+    pii_risk: LOW
+    volume_estimate: "Low — treasury deals and market events, ~3% of event volume"
+
+  credit:
+    name: "Credit & Lending"
+    description: >
+      Loan origination, disbursement, repayment tracking, and credit quality
+      monitoring for retail and corporate lending portfolios. Covers personal
+      loans, housing loans, leasing, overdraft facilities, and SME credit products.
+    owner: "Credit Division"
+    source_systems:
+      - lending
+    regulatory_relevance:
+      - "CBSL Direction on Credit Classification and Provisioning"
+      - "CBSL Banking Act Direction No. 7 of 2011 (Large Exposures)"
+      - "CBSL Responsible Lending Guidelines"
+      - "IFRS 9 — Financial Instruments (Expected Credit Loss provisioning)"
+      - "CBSL Capital Adequacy Framework (Basel III)"
+    data_classification: "CONFIDENTIAL"
+    pii_risk: HIGH
+    volume_estimate: "Low-Medium — loan lifecycle events, ~4% of event volume"
+
+  operations:
+    name: "Operations & Infrastructure"
+    description: >
+      Back-office and operational data from BOC Connect (branch network), Contact
+      Centre interactions, DigiCentre digital onboarding, infrastructure system
+      logs, and CFlex corporate banking events. Provides operational telemetry
+      and service quality metrics.
+    owner: "Operations & Technology Division"
+    source_systems:
+      - boc_connect
+      - contact_center
+      - digi_centre
+      - infra_logs
+      - cflex_corporate
+    regulatory_relevance:
+      - "CBSL Direction on Information Technology Governance"
+      - "CBSL Business Continuity Management Direction"
+      - "CBSL Cyber Security Direction No. 2 of 2023"
+      - "Personal Data Protection Act No. 9 of 2022 (Sri Lanka)"
+      - "ISO/IEC 27001 — Information Security Management"
+    data_classification: "INTERNAL"
+    pii_risk: MEDIUM
+    volume_estimate: "Medium — operational logs and events, ~3% of event volume"

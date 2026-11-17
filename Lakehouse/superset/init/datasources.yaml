@@ -1,0 +1,56 @@
+databases:
+  - database_name: "BOC Gold Mart (PostgreSQL)"
+    sqlalchemy_uri: "postgresql+psycopg2://boc_user:BocLake2026!@postgres:5432/boc_lakehouse"
+    expose_in_sqllab: true
+    allow_run_async: true
+    allow_ctas: false
+    allow_cvas: false
+    allow_dml: false
+    extra: '{"metadata_params": {}, "engine_params": {}, "schema_cache_timeout": 300}'
+    tables:
+      - table_name: "txn_volume_hourly"
+        schema: "gold"
+        description: "Hourly transaction volume and amount across channels and systems"
+      - table_name: "customer_360"
+        schema: "gold"
+        description: "Single customer view with KYC, district, segment, and account rollups"
+      - table_name: "atm_health_snapshot"
+        schema: "gold"
+        description: "ATM and CDM network terminal health and cash level status"
+      - table_name: "card_auth_summary"
+        schema: "gold"
+        description: "Card payment authorizations and approval rate metrics"
+      - table_name: "fx_rates_latest"
+        schema: "gold"
+        description: "Treasury foreign exchange dealing board rates"
+      - table_name: "fraud_alert_dashboard"
+        schema: "gold"
+        description: "AML and fraud monitoring alerts, cases, and STR filings"
+      - table_name: "interbank_net_positions"
+        schema: "gold"
+        description: "CEFTS, LankaQR, and interbank net settlement clearing"
+      - table_name: "channel_usage_daily"
+        schema: "gold"
+        description: "Digital banking channel feature usage and failure rate"
+      - table_name: "lending_portfolio"
+        schema: "gold"
+        description: "Loan portfolio arrears and IFRS 9 stage distribution"
+      - table_name: "remittance_inflows"
+        schema: "gold"
+        description: "Inward worker remittances from key overseas corridors"
+
+  - database_name: "BOC Lakehouse (Trino Delta)"
+    sqlalchemy_uri: "trino://trino_user@trino:8080/delta"
+    expose_in_sqllab: true
+    allow_run_async: true
+    allow_ctas: false
+    allow_cvas: false
+    allow_dml: false
+    extra: '{"metadata_params": {}, "engine_params": {}, "schema_cache_timeout": 300}'
+    tables:
+      - table_name: "silver"
+        schema: "default"
+        description: "Standardized, PII-masked Silver Delta table"
+      - table_name: "bronze"
+        schema: "default"
+        description: "Raw ingested Bronze Delta table"

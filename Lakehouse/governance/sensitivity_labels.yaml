@@ -1,0 +1,243 @@
+# BOC Data Lakehouse - Sensitivity Labels
+# Defines the six data sensitivity classifications applied across all lakehouse layers
+# These labels drive PII masking, access control, and retention decisions
+# Version: 1.0
+# Last Updated: 2026-11-16
+
+sensitivity_labels:
+
+  PII_DIRECT:
+    name: "PII_DIRECT"
+    description: >
+      Directly identifying personal information that uniquely identifies a natural
+      person without additional data. Requires the strongest protection controls.
+      Governed by Sri Lanka Personal Data Protection Act No. 9 of 2022 and
+      CBSL Customer Due Diligence Direction.
+    treatment: "HMAC_SHA256_mask_in_silver"
+    treatment_detail: >
+      In Bronze layer: stored as-is in raw event envelope (restricted read access).
+      In Silver layer: replaced with HMAC-SHA256(value, PII_MASK_KEY) deterministic
+      hash — allows join operations while preventing re-identification.
+      In Gold layer: suppressed entirely; never appears in aggregated outputs.
+    examples:
+      - customer_id
+      - name
+      - nic
+      - mobile
+    columns:
+      - customer_id
+      - full_name
+      - name
+      - nic
+      - national_id
+      - mobile
+      - mobile_no
+      - phone_number
+      - email
+      - email_address
+      - passport_no
+      - driving_license
+    enforcement:
+      bronze_access: "admin only via service account"
+      silver_access: "admin, data_engineer (hashed values), risk_officer (hashed values)"
+      gold_access: "suppressed — never written to gold layer"
+      masking_function: "hmac_sha256(value, env.PII_MASK_KEY)"
+      audit_on_access: true
+
+  PII_QUASI:
+    name: "PII_QUASI"
+    description: >
+      Quasi-identifying attributes that individually are not identifying, but in
+      combination can re-identify individuals (linkage attacks). Allowed in Silver
+      for analytics with individual rows; suppressed in Gold aggregations.
+    treatment: "allowed_in_silver_suppressed_in_gold_aggregations"
+    treatment_detail: >
+      In Bronze: stored as-is.
+      In Silver: preserved with original values — allowed for segment-level analytics
+      but each field should not be correlated without data steward approval.
+      In Gold: suppressed from row-level outputs; only broad aggregations (e.g., 
+      count by district where count >= 10) are permitted.
+    examples:
+      - dob_year
+      - district
+      - gender
+      - segment
+    columns:
+      - dob_year
+      - birth_year
+      - district
+      - province
+      - gender
+      - segment
+      - customer_segment
+      - occupation_category
+      - marital_status
+      - nationality
+    enforcement:
+      bronze_access: "admin, data_engineer"
+      silver_access: "admin, data_engineer, risk_officer"
+      gold_access: "analyst (aggregated only, min group size=10)"
+      aggregation_minimum: 10
+      audit_on_access: false
+
+  FINANCIAL:
+    name: "FINANCIAL"
+    description: >
+      Sensitive financial values representing monetary amounts, account balances,
+      and outstanding credit. Access restricted to aggregated views only in the
+      Gold layer. Governed by CBSL Banking Act and financial reporting standards.
+    treatment: "aggregate_only_in_gold"
+    treatment_detail: >
+      In Bronze: stored as-is.
+      In Silver: preserved for processing pipelines; row-level access restricted
+      to data_engineer and admin roles.
+      In Gold: only sum, count, average, percentile aggregations are written;
+      individual transaction amounts are never exposed in Gold outputs.
+    examples:
+      - amount
+      - balance_after
+      - ledger_balance
+      - outstanding
+    columns:
+      - amount
+      - txn_amount
+      - balance_after
+      - available_balance
+      - ledger_balance
+      - outstanding
+      - outstanding_balance
+      - credit_limit
+      - sanctioned_amount
+      - disbursed_amount
+      - emi_amount
+      - interest_amount
+      - penalty_amount
+      - settlement_amount
+      - deal_amount
+      - notional_amount
+    enforcement:
+      bronze_access: "admin, data_engineer"
+      silver_access: "admin, data_engineer, risk_officer"
+      gold_access: "aggregated metrics only (sum/count/avg/percentile)"
+      row_level_gold: false
+      audit_on_access: false
+
+  INTERNAL:
+    name: "INTERNAL"
+    description: >
+      Internal operational identifiers and security tokens that must not be
+      exposed externally but do not constitute PII. Includes authentication codes,
+      card tokens, BIN codes, and deal identifiers. Masked in Silver to prevent
+      token abuse if data is compromised.
+    treatment: "HMAC_SHA256_mask_in_silver"
+    treatment_detail: >
+      In Bronze: stored as-is under restricted access.
+      In Silver: replaced with HMAC-SHA256 hash of the value using PII_MASK_KEY.
+      This preserves referential integrity for joins while preventing token misuse.
+      In Gold: suppressed — internal tokens never appear in analytics outputs.
+    examples:
+      - auth_code
+      - card_token
+      - bin
+      - last4
+      - deal_id
+    columns:
+      - auth_code
+      - authorization_code
+      - card_token
+      - tokenized_pan
+      - bin
+      - card_bin
+      - last4
+      - last_four
+      - deal_id
+      - deal_ref
+      - swift_ref
+      - rrn
+      - retrieval_ref
+      - session_token
+      - api_key_hash
+    enforcement:
+      bronze_access: "admin only"
+      silver_access: "admin, data_engineer (hashed), risk_officer (hashed)"
+      gold_access: "suppressed — not written to gold"
+      masking_function: "hmac_sha256(value, env.PII_MASK_KEY)"
+      audit_on_access: true
+
+  AUDIT:
+    name: "AUDIT"
+    description: >
+      System-generated audit and lineage metadata that must be preserved intact
+      across all lakehouse layers. These fields support regulatory audit trails,
+      data lineage tracking, and incident forensics. Never masked or suppressed.
+    treatment: "preserve_all_layers"
+    treatment_detail: >
+      In all layers (Bronze, Silver, Gold): preserved exactly as generated.
+      No masking, no suppression, no aggregation. These fields are the foundation
+      of the data lineage and audit trail required by CBSL and ISO 27001.
+    examples:
+      - event_id
+      - emitted_at
+      - ingest_mode
+      - _ingest_ts
+    columns:
+      - event_id
+      - emitted_at
+      - ingest_mode
+      - _ingest_ts
+      - _bronze_ts
+      - _silver_ts
+      - _job_id
+      - _run_id
+      - _batch_file
+      - _source_partition
+      - source_system
+      - schema_version
+    enforcement:
+      bronze_access: "admin, data_engineer, risk_officer"
+      silver_access: "admin, data_engineer, risk_officer, analyst"
+      gold_access: "admin, data_engineer, analyst"
+      immutable: true
+      audit_on_access: false
+
+  PUBLIC:
+    name: "PUBLIC"
+    description: >
+      Non-sensitive operational metadata that carries no personal or financial
+      information. Safe to include in all layer outputs without restriction.
+      Includes system identifiers, event taxonomy, partition keys, and standard
+      response codes.
+    treatment: "unrestricted"
+    treatment_detail: >
+      In all layers: no masking, no aggregation requirement, no access restriction
+      beyond basic lakehouse authentication. These fields drive partitioning,
+      filtering, and routing logic in ETL pipelines.
+    examples:
+      - source_system
+      - event_type
+      - dt
+      - response_code
+      - channel
+    columns:
+      - source_system
+      - event_type
+      - event_category
+      - dt
+      - response_code
+      - channel
+      - currency
+      - dr_cr
+      - txn_type
+      - product_type
+      - loan_type
+      - atm_id
+      - branch_code
+      - region
+      - ingest_mode
+      - approved
+      - status
+    enforcement:
+      bronze_access: "admin, data_engineer, risk_officer, analyst"
+      silver_access: "admin, data_engineer, risk_officer, analyst"
+      gold_access: "admin, data_engineer, risk_officer, analyst"
+      audit_on_access: false
