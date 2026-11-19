@@ -1,0 +1,301 @@
+{
+  "realm": "boc",
+  "enabled": true,
+  "displayName": "Bank of Ceylon Data Platform",
+  "displayNameHtml": "<div class=\"kc-logo-text\"><span>Bank of Ceylon</span></div>",
+  "registrationAllowed": false,
+  "registrationEmailAsUsername": false,
+  "rememberMe": true,
+  "verifyEmail": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "maxFailureWaitSeconds": 900,
+  "minimumQuickLoginWaitSeconds": 60,
+  "waitIncrementSeconds": 60,
+  "quickLoginCheckMilliSeconds": 1000,
+  "maxDeltaTimeSeconds": 43200,
+  "failureFactor": 30,
+  "defaultRoles": ["offline_access", "uma_authorization", "data_user"],
+  "requiredCredentials": ["password"],
+  "passwordPolicy": "length(8) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername and notEmail and forceExpiredPasswordChange(90)",
+  "accessTokenLifespan": 3600,
+  "accessTokenLifespanForImplicitFlow": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "offlineSessionIdleTimeout": 2592000,
+  "accessCodeLifespan": 60,
+  "accessCodeLifespanLogin": 1800,
+  "accessCodeLifespanUserAction": 300,
+  "actionTokenGeneratedByAdminLifespan": 43200,
+  "actionTokenGeneratedByUserLifespan": 300,
+  "oauth2DeviceCodeLifespan": 600,
+  "oauth2DevicePollingInterval": 5,
+  "clientAuthenticationFlow": "clients",
+  "directGrantFlow": "direct grant",
+  "attributes": {
+    "smtpServer.host": "mail.boc.lk",
+    "smtpServer.port": "587",
+    "smtpServer.starttls": "true",
+    "smtpServer.auth": "true"
+  },
+  "roles": {
+    "realm": [
+      {"name": "admin", "description": "Platform Administrator - full access", "composite": false, "clientRole": false, "containerId": "boc"},
+      {"name": "data_engineer", "description": "Data Engineer - pipeline development access", "composite": false, "clientRole": false, "containerId": "boc"},
+      {"name": "analyst", "description": "Business Analyst - read-only analytical access", "composite": false, "clientRole": false, "containerId": "boc"},
+      {"name": "risk_officer", "description": "Risk & Compliance Officer - fraud/AML access", "composite": false, "clientRole": false, "containerId": "boc"},
+      {"name": "data_steward", "description": "Data Steward - metadata and governance", "composite": false, "clientRole": false, "containerId": "boc"},
+      {"name": "data_user", "description": "Basic data platform user", "composite": false, "clientRole": false, "containerId": "boc"},
+      {"name": "auditor", "description": "Auditor - read-only audit access", "composite": false, "clientRole": false, "containerId": "boc"}
+    ],
+    "client": {}
+  },
+  "groups": [
+    {"name": "platform", "path": "/platform", "subGroups": [
+      {"name": "admins", "path": "/platform/admins"},
+      {"name": "engineers", "path": "/platform/engineers"}
+    ]},
+    {"name": "business", "path": "/business", "subGroups": [
+      {"name": "analytics", "path": "/business/analytics"},
+      {"name": "risk", "path": "/business/risk"},
+      {"name": "treasury", "path": "/business/treasury"},
+      {"name": "lending", "path": "/business/lending"},
+      {"name": "cards", "path": "/business/cards"},
+      {"name": "operations", "path": "/business/operations"}
+    ]},
+    {"name": "governance", "path": "/governance", "subGroups": [
+      {"name": "stewards", "path": "/governance/stewards"},
+      {"name": "compliance", "path": "/governance/compliance"}
+    ]}
+  ],
+  "clients": [
+    {
+      "clientId": "ranger",
+      "name": "Apache Ranger",
+      "description": "Apache Ranger Authorization Service",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "ranger-secret-2026",
+      "redirectUris": ["http://localhost:6080/*", "http://ranger-admin:6080/*"],
+      "webOrigins": ["http://localhost:6080", "http://ranger-admin:6080"],
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": true,
+      "fullScopeAllowed": true,
+      "attributes": {
+        "access.token.lifespan": "3600",
+        "client.secret.creation.time": "1700000000"
+      },
+      "defaultClientScopes": ["openid", "profile", "email", "roles"]
+    },
+    {
+      "clientId": "ranger-usersync",
+      "name": "Apache Ranger UserSync",
+      "description": "Apache Ranger UserSync Service",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "usersync-secret-2026",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "attributes": {
+        "access.token.lifespan": "3600"
+      }
+    },
+    {
+      "clientId": "atlas",
+      "name": "Apache Atlas",
+      "description": "Apache Atlas Data Governance",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "atlas-secret-2026",
+      "redirectUris": ["http://localhost:21000/*", "http://atlas:21000/*"],
+      "webOrigins": ["http://localhost:21000", "http://atlas:21000"],
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": true,
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["openid", "profile", "email", "roles"]
+    },
+    {
+      "clientId": "superset",
+      "name": "Apache Superset",
+      "description": "Business Intelligence & Visualization",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "superset-secret-2026",
+      "redirectUris": ["http://localhost:8088/*", "http://127.0.0.1:8088/oauth-authorized/keycloak", "http://superset:8088/*"],
+      "webOrigins": ["http://localhost:8088", "http://127.0.0.1:8088", "http://superset:8088"],
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["openid", "profile", "email", "roles"],
+      "protocolMappers": [
+        {
+          "name": "superset-realm-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "roles",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "trino",
+      "name": "Trino Query Engine",
+      "description": "Trino SQL Query Engine",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "trino-secret-2026",
+      "redirectUris": ["https://localhost:8085/oauth2/callback"],
+      "webOrigins": ["https://localhost:8085"],
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["openid", "profile", "email", "roles"],
+      "protocolMappers": [
+        {
+          "name": "trino-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "trino",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "spark",
+      "name": "Apache Spark",
+      "description": "Spark Jobs & Applications",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "spark-secret-2026",
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "attributes": {
+        "access.token.lifespan": "3600"
+      }
+    }
+  ],
+  "clientScopes": [
+    {"name": "openid", "description": "OpenID Connect scope", "protocol": "openid-connect", "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "true"}},
+    {"name": "profile", "description": "Profile scope", "protocol": "openid-connect", "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "true"}},
+    {"name": "email", "description": "Email scope", "protocol": "openid-connect", "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "true"}},
+    {"name": "roles", "description": "User roles", "protocol": "openid-connect", "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "false"}}
+  ],
+  "users": [
+    {
+      "username": "admin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Platform",
+      "lastName": "Administrator",
+      "email": "admin@boc.lk",
+      "credentials": [{"type": "password", "value": "KeycloakBOC2026!", "temporary": false}],
+      "realmRoles": ["admin", "data_engineer", "data_steward"],
+      "groups": ["/platform/admins"]
+    },
+    {
+      "username": "data_engineer",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Data",
+      "lastName": "Engineer",
+      "email": "dataeng@boc.lk",
+      "credentials": [{"type": "password", "value": "DataEng2026!", "temporary": false}],
+      "realmRoles": ["data_engineer", "data_user"],
+      "groups": ["/platform/engineers"]
+    },
+    {
+      "username": "analyst",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Business",
+      "lastName": "Analyst",
+      "email": "analyst@boc.lk",
+      "credentials": [{"type": "password", "value": "Analyst2026!", "temporary": false}],
+      "realmRoles": ["analyst", "data_user"],
+      "groups": ["/business/analytics"]
+    },
+    {
+      "username": "risk_officer",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Risk",
+      "lastName": "Officer",
+      "email": "risk@boc.lk",
+      "credentials": [{"type": "password", "value": "Risk2026!", "temporary": false}],
+      "realmRoles": ["risk_officer", "data_user"],
+      "groups": ["/business/risk"]
+    },
+    {
+      "username": "data_steward",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Data",
+      "lastName": "Steward",
+      "email": "steward@boc.lk",
+      "credentials": [{"type": "password", "value": "Steward2026!", "temporary": false}],
+      "realmRoles": ["data_steward", "data_user"],
+      "groups": ["/governance/stewards"]
+    },
+    {
+      "username": "auditor",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Internal",
+      "lastName": "Auditor",
+      "email": "auditor@boc.lk",
+      "credentials": [{"type": "password", "value": "Auditor2026!", "temporary": false}],
+      "realmRoles": ["auditor", "data_user"],
+      "groups": ["/governance/compliance"]
+    }
+  ],
+  "identityProviders": [],
+  "components": {
+    "org.keycloak.keys.KeyProvider": [
+      {
+        "name": "rsa-generated",
+        "providerId": "rsa-generated",
+        "config": {
+          "priority": ["100"],
+          "enabled": ["true"],
+          "active": ["true"],
+          "keySize": ["2048"]
+        }
+      }
+    ]
+  }
+}

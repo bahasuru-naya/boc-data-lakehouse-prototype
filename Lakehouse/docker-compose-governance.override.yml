@@ -1,0 +1,61 @@
+# BOC Governance Stack - Development Override
+# Use with: docker compose -f docker-compose.yml -f docker-compose-governance.yml -f docker-compose-governance.override.yml up -d
+# This override reduces resource usage for development
+
+services:
+  # Reduce memory for development
+  keycloak:
+    mem_limit: 768m
+    memswap_limit: 768m
+    environment:
+      JAVA_OPTS: "-Xms256m -Xmx512m -XX:MaxRAMPercentage=70.0"
+
+  solr:
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      SOLR_HEAP: "256m"
+      SOLR_JAVA_MEM: "-Xms128m -Xmx256m"
+
+  ranger-admin:
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      JAVA_OPTS: "-Xms256m -Xmx384m -XX:MaxRAMPercentage=70.0"
+
+  ranger-usersync:
+    mem_limit: 128m
+    memswap_limit: 128m
+    environment:
+      JAVA_OPTS: "-Xms64m -Xmx96m"
+
+  atlas:
+    mem_limit: 768m
+    memswap_limit: 768m
+    environment:
+      ATLAS_SERVER_HEAP: "-Xms384m -Xmx512m"
+      ATLAS_JAVA_OPTS: "-XX:MaxRAMPercentage=70.0"
+
+  kafka:
+    mem_limit: 384m
+    memswap_limit: 384m
+    environment:
+      KAFKA_JVM_PERFORMANCE_OPTS: "-Xms128m -Xmx256m"
+
+  zookeeper:
+    mem_limit: 128m
+    memswap_limit: 128m
+    environment:
+      KAFKA_JVM_PERFORMANCE_OPTS: "-Xms64m -Xmx96m"
+
+  # Disable hooks in development to save memory
+  atlas-trino-hook:
+    profiles:
+      - "hooks"
+
+  atlas-spark-hook:
+    profiles:
+      - "hooks"
+
+# Development profile: enable with --profile hooks
+# docker compose -f docker-compose.yml -f docker-compose-governance.yml -f docker-compose-governance.override.yml --profile hooks up -d

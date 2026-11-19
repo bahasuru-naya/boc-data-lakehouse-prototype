@@ -1,0 +1,174 @@
+{
+  "enumDefs": [
+    {
+      "name": "boc_source_system",
+      "typeName": "boc_source_system",
+      "elementDefs": [
+        {"value": "core_banking", "ordinal": 1, "description": "Core Banking (ICBS/Fiserv Signature)"},
+        {"value": "teller", "ordinal": 2, "description": "Branch Teller System"},
+        {"value": "mobile_flex", "ordinal": 3, "description": "BOC Flex Mobile Banking"},
+        {"value": "internet_banking", "ordinal": 4, "description": "Internet Banking (Web)"},
+        {"value": "cflex_corporate", "ordinal": 5, "description": "C Flex Corporate Online Banking"},
+        {"value": "atm_network", "ordinal": 6, "description": "ATM / CDM / CRM Network"},
+        {"value": "cards", "ordinal": 7, "description": "Card Management & Authorisation"},
+        {"value": "ipg", "ordinal": 8, "description": "BOC Internet Payment Gateway"},
+        {"value": "boc_connect", "ordinal": 9, "description": "BOC Connect Agent Banking"},
+        {"value": "interbank", "ordinal": 10, "description": "Interbank Payments (CEFTS/LankaQR/RTGS/SLIPS)"},
+        {"value": "treasury", "ordinal": 11, "description": "Treasury (Finacle)"},
+        {"value": "trade_finance", "ordinal": 12, "description": "Trade Finance & Remittances"},
+        {"value": "lending", "ordinal": 13, "description": "Loan Origination & Servicing"},
+        {"value": "fraud_aml", "ordinal": 14, "description": "Fraud & AML Monitoring"},
+        {"value": "customer_kyc", "ordinal": 15, "description": "CRM / KYC / Digital Onboarding"},
+        {"value": "contact_center", "ordinal": 16, "description": "1975 Contact Centre, WhatsApp & Live Chat"},
+        {"value": "digi_centre", "ordinal": 17, "description": "Digi Centres, Kiosks & Smart Passbook"},
+        {"value": "gl_finance", "ordinal": 18, "description": "General Ledger & Finance"},
+        {"value": "infra_logs", "ordinal": 19, "description": "Infrastructure, Security & App Logs"}
+      ]
+    },
+    {
+      "name": "boc_data_layer",
+      "typeName": "boc_data_layer",
+      "elementDefs": [
+        {"value": "bronze", "ordinal": 1, "description": "Raw landing zone"},
+        {"value": "silver", "ordinal": 2, "description": "Cleaned & enriched"},
+        {"value": "gold", "ordinal": 3, "description": "Business-ready marts"}
+      ]
+    },
+    {
+      "name": "boc_classification",
+      "typeName": "boc_classification",
+      "elementDefs": [
+        {"value": "PII", "ordinal": 1, "description": "Personally Identifiable Information"},
+        {"value": "PCI", "ordinal": 2, "description": "Payment Card Industry Data"},
+        {"value": "CONFIDENTIAL", "ordinal": 3, "description": "Bank Confidential"},
+        {"value": "INTERNAL", "ordinal": 4, "description": "Internal Use Only"},
+        {"value": "PUBLIC", "ordinal": 5, "description": "Public Information"},
+        {"value": "RESTRICTED", "ordinal": 6, "description": "Highly Restricted"}
+      ]
+    }
+  ],
+  "classificationDefs": [
+    {
+      "name": "PII",
+      "typeVersion": "1.0",
+      "category": "CLASSIFICATION",
+      "description": "Personally Identifiable Information - NIC, Mobile, Name, DOB",
+      "superTypes": [],
+      "entityTypes": ["hive_table", "hive_column", "trino_query", "spark_process"],
+      "attributeDefs": [
+        {"name": "piiFields", "typeName": "array<string>", "isOptional": true, "cardinality": "LIST", "valuesMinCount": 0, "valuesMaxCount": 50, "isUnique": false, "isIndexable": true}
+      ]
+    },
+    {
+      "name": "PCI",
+      "typeVersion": "1.0",
+      "category": "CLASSIFICATION",
+      "description": "Payment Card Industry Data - Card numbers, CVV, PAN",
+      "superTypes": [],
+      "entityTypes": ["hive_table", "hive_column", "trino_query", "spark_process"],
+      "attributeDefs": [
+        {"name": "pciFields", "typeName": "array<string>", "isOptional": true, "cardinality": "LIST", "valuesMinCount": 0, "valuesMaxCount": 20, "isUnique": false, "isIndexable": true}
+      ]
+    },
+    {
+      "name": "CONFIDENTIAL",
+      "typeVersion": "1.0",
+      "category": "CLASSIFICATION",
+      "description": "Bank Confidential Information",
+      "superTypes": [],
+      "entityTypes": ["hive_table", "hive_column", "trino_query", "spark_process"]
+    },
+    {
+      "name": "INTERNAL",
+      "typeVersion": "1.0",
+      "category": "CLASSIFICATION",
+      "description": "Internal Use Only",
+      "superTypes": [],
+      "entityTypes": ["hive_table", "hive_column", "trino_query", "spark_process"]
+    },
+    {
+      "name": "PUBLIC",
+      "typeVersion": "1.0",
+      "category": "CLASSIFICATION",
+      "description": "Public Information",
+      "superTypes": [],
+      "entityTypes": ["hive_table", "hive_column", "trino_query", "spark_process"]
+    }
+  ],
+  "entityDefs": [
+    {
+      "name": "boc_data_asset",
+      "typeVersion": "1.0",
+      "category": "ENTITY",
+      "description": "BOC Data Asset with source system and layer metadata",
+      "superTypes": ["DataSet"],
+      "attributeDefs": [
+        {"name": "sourceSystem", "typeName": "boc_source_system", "isOptional": false, "cardinality": "SINGLE", "valuesMinCount": 1, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "dataLayer", "typeName": "boc_data_layer", "isOptional": false, "cardinality": "SINGLE", "valuesMinCount": 1, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "businessDomain", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "dataOwner", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "dataSteward", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "retentionDays", "typeName": "int", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": false},
+        {"name": "lastProfiledAt", "typeName": "date", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": false},
+        {"name": "qualityScore", "typeName": "float", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": false}
+      ]
+    },
+    {
+      "name": "trino_query",
+      "typeVersion": "1.0",
+      "category": "ENTITY",
+      "description": "Trino Query Execution with Lineage",
+      "superTypes": ["Process"],
+      "attributeDefs": [
+        {"name": "queryId", "typeName": "string", "isOptional": false, "cardinality": "SINGLE", "valuesMinCount": 1, "valuesMaxCount": 1, "isUnique": true, "isIndexable": true},
+        {"name": "queryText", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "queryUser", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "catalog", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "schema", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "durationMs", "typeName": "long", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": false},
+        {"name": "inputTables", "typeName": "array<string>", "isOptional": true, "cardinality": "LIST", "valuesMinCount": 0, "valuesMaxCount": 100, "isUnique": false, "isIndexable": true},
+        {"name": "outputTables", "typeName": "array<string>", "isOptional": true, "cardinality": "LIST", "valuesMinCount": 0, "valuesMaxCount": 100, "isUnique": false, "isIndexable": true}
+      ]
+    },
+    {
+      "name": "spark_process",
+      "typeVersion": "1.0",
+      "category": "ENTITY",
+      "description": "Spark Job Execution with Lineage",
+      "superTypes": ["Process"],
+      "attributeDefs": [
+        {"name": "appId", "typeName": "string", "isOptional": false, "cardinality": "SINGLE", "valuesMinCount": 1, "valuesMaxCount": 1, "isUnique": true, "isIndexable": true},
+        {"name": "appName", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "sparkUser", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "sparkMaster", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": true},
+        {"name": "durationMs", "typeName": "long", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": false},
+        {"name": "inputDatasets", "typeName": "array<string>", "isOptional": true, "cardinality": "LIST", "valuesMinCount": 0, "valuesMaxCount": 100, "isUnique": false, "isIndexable": true},
+        {"name": "outputDatasets", "typeName": "array<string>", "isOptional": true, "cardinality": "LIST", "valuesMinCount": 0, "valuesMaxCount": 100, "isUnique": false, "isIndexable": true},
+        {"name": "sparkConfig", "typeName": "string", "isOptional": true, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1, "isUnique": false, "isIndexable": false}
+      ]
+    }
+  ],
+  "relationshipDefs": [
+    {
+      "name": "boc_data_lineage",
+      "typeVersion": "1.0",
+      "category": "RELATIONSHIP",
+      "description": "BOC Data Lineage between source and target",
+      "propagateTags": "BOTH",
+      "endDef1": {
+        "type": "boc_data_asset",
+        "name": "source",
+        "isContainer": false,
+        "cardinality": "SET",
+        "isLegacyAttribute": false
+      },
+      "endDef2": {
+        "type": "boc_data_asset",
+        "name": "target",
+        "isContainer": false,
+        "cardinality": "SET",
+        "isLegacyAttribute": false
+      }
+    }
+  ]
+}

@@ -47,6 +47,7 @@ PG_PASS             = os.environ.get("POSTGRES_PASSWORD",   "BocLake2026!")
 
 LANDING_DIR         = os.environ.get("LANDING_DIR",         "/data/landing")
 WATERMARK_FILE      = os.environ.get("BRONZE_WATERMARK",    "/tmp/bronze_watermark.json")
+MAX_FILES_PER_RUN   = int(os.environ.get("BRONZE_MAX_FILES_PER_RUN", "200"))
 
 
 # ---------------------------------------------------------------------------
@@ -88,24 +89,33 @@ def get_spark() -> SparkSession:
 
 def load_watermark() -> dict:
     """Load the processed-files watermark dict from disk."""
-    if os.path.exists(WATERMARK_FILE):
-        try:
-            with open(WATERMARK_FILE, "r") as fh:
-                return json.load(fh)
-        except Exception as exc:
-            log.warning("Could not read watermark file: %s – starting fresh", exc)
-    return {}
+    if not os.path.exists(WATERMARK_FILE):
+        return {}
+    try:
+        with open(WATERMARK_FILE, "r", encoding="utf-8") as fh:
+            watermark = json.load(fh)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Watermark file is corrupt: {WATERMARK_FILE}") from exc
+    if not isinstance(watermark, dict):
+        raise RuntimeError(f"Watermark file must contain a JSON object: {WATERMARK_FILE}")
+    return watermark
 
 
 def save_watermark(watermark: dict) -> None:
     """Persist the watermark dict to disk."""
     try:
-        os.makedirs(os.path.dirname(WATERMARK_FILE) or ".", exist_ok=True)
-        with open(WATERMARK_FILE, "w") as fh:
+        directory = os.path.dirname(WATERMARK_FILE) or "."
+        os.makedirs(directory, exist_ok=True)
+        temporary_path = f"{WATERMARK_FILE}.tmp"
+        with open(temporary_path, "w", encoding="utf-8") as fh:
             json.dump(watermark, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(temporary_path, WATERMARK_FILE)
         log.info("Watermark updated: %d tracked files", len(watermark))
     except Exception as exc:
-        log.error("Failed to save watermark: %s", exc)
+        log.exception("Failed to save watermark: %s", exc)
+        raise
 
 
 def scan_new_files(watermark: dict) -> list:
@@ -126,6 +136,8 @@ def scan_new_files(watermark: dict) -> list:
             try:
                 mtime = os.path.getmtime(fpath)
             except OSError:
+                continue
+            if fname.startswith("mm") and time.time() - mtime < 65:
                 continue
             if watermark.get(fpath) != mtime:
                 new_files.append((fpath, mtime))
@@ -209,11 +221,6 @@ def ingest(spark: SparkSession, file_paths: list) -> int:
     # Repartition by source_system + dt to keep file count manageable
     df_final = df_final.repartition(F.col("source_system"), F.col("dt"))
 
-    row_count = df_final.count()
-    if row_count == 0:
-        log.info("No valid rows parsed – skipping Delta write")
-        return 0
-
     (
         df_final.write
         .format("delta")
@@ -222,6 +229,19 @@ def ingest(spark: SparkSession, file_paths: list) -> int:
         .option("mergeSchema", "true")
         .save(BRONZE_PATH)
     )
+    from delta.tables import DeltaTable
+
+    metrics_row = (
+        DeltaTable.forPath(spark, BRONZE_PATH)
+        .history(1)
+        .select("operationMetrics")
+        .first()
+    )
+    operation_metrics = metrics_row["operationMetrics"] if metrics_row else None
+    written_rows = operation_metrics.get("numOutputRows") if operation_metrics else None
+    if written_rows is None:
+        raise RuntimeError("Delta write completed without a numOutputRows operation metric")
+    row_count = int(written_rows)
     log.info("Wrote %d rows to Bronze Delta at %s", row_count, BRONZE_PATH)
     return row_count
 
@@ -242,7 +262,17 @@ def main():
         audit_log(0, 0, "SKIP", "No new files found")
         return
 
-    file_paths = [fp for fp, _mtime in new_files]
+    if MAX_FILES_PER_RUN < 1:
+        raise ValueError("BRONZE_MAX_FILES_PER_RUN must be a positive integer")
+    new_files.sort(key=lambda item: (item[1], item[0]))
+    batch_files = new_files[:MAX_FILES_PER_RUN]
+    file_paths = [fp for fp, _mtime in batch_files]
+    if len(new_files) > len(batch_files):
+        log.info(
+            "Processing %d files now; %d files remain for later scheduler runs",
+            len(batch_files),
+            len(new_files) - len(batch_files),
+        )
 
     spark = None
     rows_written = 0
@@ -251,18 +281,18 @@ def main():
         rows_written = ingest(spark, file_paths)
 
         # Update watermark only on success
-        for fpath, mtime in new_files:
+        for fpath, mtime in batch_files:
             watermark[fpath] = mtime
         save_watermark(watermark)
 
         elapsed = time.time() - start
-        msg = f"Processed {len(new_files)} files, {rows_written} rows in {elapsed:.1f}s"
+        msg = f"Processed {len(batch_files)} files, {rows_written} rows in {elapsed:.1f}s"
         log.info(msg)
-        audit_log(len(new_files), rows_written, "OK", msg)
+        audit_log(len(batch_files), rows_written, "OK", msg)
 
     except Exception as exc:
         log.exception("Bronze ingest failed: %s", exc)
-        audit_log(len(new_files), 0, "ERROR", str(exc))
+        audit_log(len(batch_files), 0, "ERROR", str(exc))
         raise
     finally:
         if spark:

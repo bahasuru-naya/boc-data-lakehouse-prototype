@@ -1,236 +1,144 @@
-# Bank of Ceylon (BOC) Data Lakehouse Prototype
+# BOC Data Lakehouse
 
-A production-pattern, real-like enterprise Data Lakehouse built on top of the **Bank of Ceylon (BOC)** synthetic banking data generator. Implements a three-tier **Medallion Architecture (Bronze → Silver → Gold)** using **MinIO (S3)**, **Delta Lake**, **Apache Spark 3.5**, **Apache Hive Metastore**, **PostgreSQL 15**, **Trino 435**, and **Apache Superset 3.1**.
+A local development prototype combining a synthetic banking-data simulator, a Spark/Delta medallion pipeline, PostgreSQL marts, Trino, Superset, and governance services. It is for development and demonstrations, not production banking workloads.
 
-Engineered specifically with **strict resource caps (~3.3 GB actual RAM consumption)** to run safely and smoothly on a **16 GB RAM PC** without exhausting host operating system resources or causing swap thrashing.
+## Requirements
 
----
+- Docker Desktop with Linux containers and Docker Compose v2.
+- PowerShell on Windows.
+- About 8 GB of available memory; 16 GB is recommended for the full stack.
+- A local `Lakehouse/.env` file. It is ignored by Git and must stay private. The stack uses it for service passwords, encryption keys, and OAuth client secrets.
 
-## 1. High-Level Architecture
+## Start the entire project
 
-```
-                                      BOC SIMULATOR
-                               (Port 8090 / ~40 EPS Live)
-                         [16 Banking Systems streaming NDJSON]
-                                          │
-                                          ▼
-                                LANDING ZONE (Buffer)
-                         /volumes/landing/{system}/{stream|batch}/
-                                          │
-                  ┌───────────────────────┴────────────────────────┐
-                  │ SPARK INGESTION PIPELINE (Scheduler)           │
-                  │                                                │
-                  │  1. Bronze Ingest (every 90s)                  │
-                  │     └─► s3a://boclakehouse/bronze/ (Delta)     │
-                  │                                                │
-                  │  2. Silver Clean & Mask (every 10m)            │
-                  │     └─► s3a://boclakehouse/silver/ (Delta)     │
-                  │     └─► Salted SHA-256 Masking & DQ Tagging    │
-                  │                                                │
-                  │  3. Gold Aggregations (every 20m)              │
-                  │     ├─► s3a://boclakehouse/gold/ (Delta)       │
-                  │     └─► PostgreSQL gold.* (High-speed Mart)    │
-                  │                                                │
-                  │  4. Data Governance & Retention (Daily 02:00)  │
-                  │     └─► Pruning & VACUUM across layers         │
-                  └───────────────────────┬────────────────────────┘
-                                          │
-                    ┌─────────────────────┴─────────────────────┐
-                    ▼                                           ▼
-            TRINO SQL ENGINE                             APACHE SUPERSET
-         (Port 8085 / Federated)                     (Port 8088 / Dashboards)
-         Delta Lake + PostgreSQL                     Executive Visual Analytics
-```
-
----
-
-## 2. Live Service Endpoints & Credentials
-
-All web user interfaces are securely bound to `127.0.0.1` (localhost):
-
-| Service | Port | Local URL | Credentials | Purpose |
-|---|---|---|---|---|
-| **Apache Superset** | 8088 | [http://localhost:8088](http://localhost:8088) | `admin` / `admin` | Executive Business Intelligence & KPI Dashboards |
-| **Trino Query Engine** | 8085 | [http://localhost:8085](http://localhost:8085) | `trino_user` (no password) | Distributed SQL Query Engine (Delta + PostgreSQL) |
-| **BOC Simulator** | 8090 | [http://localhost:8090](http://localhost:8090) | *No auth (Open UI)* | 16-System Synthetic Event Generator & Controls |
-| **MinIO Console** | 9001 | [http://localhost:9001](http://localhost:9001) | `minioadmin` / `MinioLake2026!` | S3 Object Storage UI (`boclakehouse` bucket) |
-| **MinIO S3 API** | 9000 | `http://localhost:9000` | Same as MinIO | S3A endpoint for Spark, Delta Lake, and Trino |
-| **Spark Master UI** | 8080 | [http://localhost:8080](http://localhost:8080) | *No auth (Open UI)* | Spark Cluster Manager & Job Execution History |
-| **Spark Worker UI** | 8081 | [http://localhost:8081](http://localhost:8081) | *No auth (Open UI)* | Worker Metrics (2 CPU cores, 2048 MB heap) |
-| **Hive Metastore** | 9083 | `thrift://localhost:9083` | Service-to-service | Thrift Table Metadata Catalog (PostgreSQL-backed) |
-| **PostgreSQL** | 5432 | `localhost:5432` (internal) | `boc_user` / `BocLake2026!` | Metastore DB, Gold Marts, and Audit Trails |
-
----
-
-## 3. Real-Time Resource Profile (16 GB PC Safe)
-
-Every container runs with strict hard limits enforced in `docker-compose.yml`. Live verified memory usage across all 9 running containers is **~3.3 GiB total**:
-
-```
-CONTAINER                    CPU %     RAM USAGE / LIMIT   RAM %      ROLE
-lakehouse-trino-1            4.9%      1.05 GiB / 1.5 GiB  70.3%      Federated Query Engine
-lakehouse-spark-worker-1     0.0%      668 MiB / 2.5 GiB   26.1%      Spark Worker (2 cores, 2GB heap)
-lakehouse-spark-jobs-1       0.0%      495 MiB / 1.5 GiB   32.2%      Job Scheduler & Microbatches
-lakehouse-superset-1         3.5%      439 MiB / 512 MiB   85.7%      Web UI & Visual BI Server
-lakehouse-hive-metastore-1   0.1%      233 MiB / 512 MiB   45.5%      Hive Metastore Thrift Service
-lakehouse-spark-master-1     0.1%      228 MiB / 512 MiB   44.4%      Standalone Cluster Coordinator
-lakehouse-minio-1            0.0%      181 MiB / 512 MiB   35.3%      MinIO S3 Object Store
-lakehouse-postgres-1         0.0%      62 MiB / 512 MiB    12.1%      PostgreSQL 15 Database
-lakehouse-boc-simulator-1    6.2%      50 MiB / 256 MiB    19.7%      Synthetic Stream Generator
------------------------------------------------------------------------------------------
-TOTAL                                  ~3.3 GiB / 7.9 GiB  (Well below host 16 GB ceiling)
-```
-
----
-
-## 4. Medallion Data Lakehouse Layers
-
-### 🥉 Bronze Tier (`s3a://boclakehouse/bronze/`)
-* **Format:** Delta Lake partitioned by `[source_system, dt]`
-* **Ingestion:** Micro-batch reader scans `/data/landing` every 90 seconds. Tracks ingested files via watermark checkpoints.
-* **Content:** Complete verbatim raw event envelope (`event_id`, `source_system`, `event_type`, `event_time`, `emitted_at`, `payload` as JSON string).
-
-### 🥈 Silver Tier (`s3a://boclakehouse/silver/`)
-* **Format:** Delta Lake partitioned by `[source_system, dt]`
-* **Processing:** Runs every 10 minutes. Deduplicates on `event_id`.
-* **Security & Governance:** Applies deterministic keyed **SHA-256 masking** on `customer_id`, `nic`, `card_token`, `mobile`, `account_no`.
-* **Data Quality Tagging:** Tags records with `_dq_flag` (`OK`, `MALFORMED`, `LATE_ARRIVAL`, `NEGATIVE_AMOUNT`) and logs violation statistics to PostgreSQL `audit.dq_violations`.
-
-### 🥇 Gold Tier (`s3a://boclakehouse/gold/` & PostgreSQL `gold.*`)
-* **Format:** Dual-written to Delta Lake and relational PostgreSQL tables for sub-second dashboard performance.
-* **Refresh:** Micro-batches run every 20 minutes.
-* **10 Analytical Marts Available:**
-  1. `gold.customer_360` — Unified 360-degree customer profile (segments, KYC, risk rating, accounts, loan balances).
-  2. `gold.lending_portfolio` — Loan balances by product, IFRS-9 stages (Stage 1, 2, 3), and DPD delinquency buckets.
-  3. `gold.remittance_inflows` — Foreign currency remittances by sender country corridors (UAE, Qatar, Kuwait, Saudi, UK).
-  4. `gold.card_auth_summary` — Auth request counts, approved counts, approval rates, and amounts by card network.
-  5. `gold.channel_usage_daily` — BOC Flex mobile and Internet banking sessions, unique users, and failure rates.
-  6. `gold.fraud_alert_dashboard` — Real-time AML alerts, escalated cases, STR filings, and severity tiers.
-  7. `gold.interbank_net_positions` — CEFTS multilateral net settlement balances across local commercial banks.
-  8. `gold.fx_rates_latest` — Treasury live currency exchange rates (USD, EUR, GBP, JPY) vs. LKR benchmark.
-  9. `gold.atm_health_snapshot` — Real-time ATM cassette cash levels, operational state, and branch codes.
-  10. `gold.txn_volume_hourly` — Hourly volume and amounts across Core Banking, Teller, and Digital Channels.
-
----
-
-## 5. Apache Superset Executive Dashboard
-
-The prototype includes a pre-configured, published **Executive Lakehouse Dashboard** with **12 visual charts**:
-
-* **Direct Dashboard URL:** [http://localhost:8088/superset/dashboard/boc-executive-lakehouse/](http://localhost:8088/superset/dashboard/boc-executive-lakehouse/)
-* **Credentials:** `admin` / `admin`
-
-### Visual Layout Breakdown:
-* **Row 1 (Executive KPIs):**
-  * `Total Customers (360)` — Active customer count (`big_number_total`).
-  * `Total Lending Portfolio Balance` — Total outstanding credit exposure in LKR (`big_number_total`).
-  * `Total Inward Remittances (LKR)` — Foreign remittances received in LKR (`big_number_total`).
-* **Row 2 (Proportional Breakdowns - Donut / Pie Charts):**
-  * `Customer Segmentation Breakdown` — Percentage distribution across Retail, SME, Corporate, Affluent (`pie`).
-  * `Remittance Inflows by Source Country` — Corridor contributions from UAE, Qatar, Kuwait, Saudi Arabia, UK (`pie`).
-* **Row 3 (Portfolio & Channel Activity - Bar Charts):**
-  * `Lending Portfolio by Loan Product` — Balances by Housing, Vehicle Lease, SME, and Agri loans (`dist_bar`).
-  * `Digital Channel Usage (BOC Flex / SmartWeb)` — User sessions across Fund Transfers, QR Pay, and Bill Payments (`dist_bar`).
-* **Row 4 (Card Networks & Risk Surveillance - Bar Charts):**
-  * `Card Authorization Volume & Approvals` — Requests vs. approvals for Visa, Mastercard, LankaPay (`dist_bar`).
-  * `AML & Financial Crime Alerts by Severity` — Monitored rule alerts grouped by Critical, High, Medium, Low (`dist_bar`).
-* **Row 5 (Interbank Liquidity & Treasury Markets):**
-  * `CEFTS Interbank Net Settlement Positions` — Net multilateral settlement balances per counterparty bank (`dist_bar`).
-  * `Treasury Live FX Exchange Rates vs LKR` — Buy, Sell, and Mid rates with source benchmarks (`table`).
-* **Row 6 (Terminal Fleet Management):**
-  * `ATM Terminal Fleet Health & Cash Replenishment` — Terminal state, cassette cash levels, and replenishment alerts (`table`).
-
----
-
-## 6. Trino Federated Querying (Delta Lake + PostgreSQL)
-
-Trino connects directly to MinIO Delta Lake (`delta.*`) and PostgreSQL analytical marts (`postgresql.*`).
-
-* **Trino Web UI:** [http://localhost:8085](http://localhost:8085) (Username: `trino_user`)
-* **Interactive CLI:**
-  ```bash
-  docker exec -it lakehouse-trino-1 trino --catalog delta --schema default
-  ```
-
-### Sample Cross-Catalog Queries:
-
-```sql
--- 1. Query Silver Delta Lake (masked PII events)
-SELECT source_system, event_type, masked_customer_id, amount_lkr, _dq_flag
-FROM delta.default.silver
-WHERE dt = CURRENT_DATE
-LIMIT 10;
-
--- 2. Query Gold Analytical Mart in PostgreSQL
-SELECT segment, count(*) AS total_customers, sum(loan_count) AS active_loans
-FROM postgresql.gold.customer_360
-GROUP BY segment
-ORDER BY total_customers DESC;
-
--- 3. Federated Cross-Catalog Query (Joining Delta Silver with Postgres Gold)
-SELECT s.source_system, s.event_type, g.segment, g.district
-FROM delta.default.silver s
-JOIN postgresql.gold.customer_360 g 
-  ON s.masked_customer_id = g.masked_customer_id
-LIMIT 10;
-```
-
----
-
-## 7. Data Governance & Security Implementation
-
-1. **Regulatory Alignment:** Designed for compliance with the **Sri Lanka Personal Data Protection Act (PDPA) No. 9 of 2022** and **CBSL Technology Risk Guidelines**.
-2. **Data Sensitivity Classifications:** Defined in `governance/sensitivity_labels.yaml` across 6 levels (`PII_DIRECT`, `PII_QUASI`, `FINANCIAL`, `INTERNAL`, `AUDIT`, `PUBLIC`).
-3. **Cryptographic PII Protection:** Salted SHA-256 masking applied deterministically in Silver. Allows joins on masked IDs while preventing re-identification of NIC, mobile, or name.
-4. **Data Contracts:** Enforced for all 16 systems in `governance/data_contracts.yaml`. Schema checks and value constraints (`amount > 0`, enum checks) isolate bad data.
-5. **Role-Based Access Control (RBAC):** Configured in `trino/access-control/rules.json`:
-   - `admin`: Full privileges across all catalogs.
-   - `data_engineer`: Read/write on Delta and PostgreSQL.
-   - `risk_officer`: Read-only on Silver AML tables and Gold marts.
-   - `analyst`: Read-only on Gold marts only; blocked from Bronze/Silver; direct PII columns suppressed.
-6. **Automated Lifecycle & Retention:** Enforced by `Lakehouse/spark/jobs/governance.py`:
-   - Landing zone NDJSON files pruned after **24 hours**.
-   - Bronze Delta retained for **7 days** (`Delta VACUUM`).
-   - Silver Delta retained for **30 days** (`Delta VACUUM`).
-   - Gold analytical marts retained for **90 days**.
-7. **Network Isolation:** Dual Docker network topology. The `boc-internal` network is marked `internal: true`, shielding PostgreSQL, MinIO S3 API, and Hive Metastore from outside network access.
-
----
-
-## 8. Management & Operations
-
-A helper script is provided at `Lakehouse/manage.ps1`:
+From the repository root, run this single command in PowerShell:
 
 ```powershell
-cd d:\Myfiles\Bahasuru\BOC\Projects\Prototype\Lakehouse
-
-# Check status and live container memory consumption
-.\manage.ps1 status
-
-# View live scheduler logs
-.\manage.ps1 logs spark-jobs
-
-# View Superset logs
-.\manage.ps1 logs superset
-
-# Stop the stack
-.\manage.ps1 down
-
-# Start the stack
-.\manage.ps1 up
-
-# Clean reset of all storage and volume data
-.\manage.ps1 reset
+.\Lakehouse\manage.ps1 up
 ```
 
----
+To start it from **Command Prompt (CMD)** at the repository root, run:
 
-## 9. Verification & Health Summary
+```cmd
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Lakehouse\manage.ps1" up
+```
 
-* **Simulator:** 375,000+ events emitted, 0 drops, 0 fails (~41.4 EPS).
-* **Bronze Delta:** Continuous ingestion from landing zone into `s3a://boclakehouse/bronze/`.
-* **Silver Delta:** 332,000+ standardized, deduplicated, and PII-masked records in `s3a://boclakehouse/silver/`.
-* **Gold Analytical Marts:** 10 marts fully populated in PostgreSQL `gold.*`.
-* **Trino:** Successfully executing federated queries across `delta` and `postgresql` catalogs.
-* **Apache Superset:** Healthy on port 8088 with 12 published visual charts.
-* **Scheduler Execution Lock:** Thread-safe job scheduling prevents Spark standalone queue collisions on single-worker environments.
+This builds and starts the core, governance, and lineage-hook services, including Keycloak, Ranger, Atlas, Kafka, and Kafka UI. On first run, Docker must download images and build local images; allow several minutes for all health checks to pass.
+
+From the `Lakehouse` directory, the equivalent commands are:
+
+```powershell
+.\manage.ps1 up
+```
+
+```cmd
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\manage.ps1" up
+```
+
+In CMD, replace `up` with `down`, `status`, `logs`, or `seed` to run the corresponding management command. `reset` is destructive and removes persistent data.
+
+## Services
+
+| Service | Local address | Purpose |
+|---|---|---|
+| BOC simulator | [http://localhost:8090](http://localhost:8090) | Produces synthetic source data |
+| Spark Master UI | [http://localhost:8080](http://localhost:8080) | Spark cluster status |
+| Spark Worker UI | [http://localhost:8081](http://localhost:8081) | Worker status |
+| Superset | [http://localhost:8088](http://localhost:8088) | Dashboards and analytics |
+| Executive dashboard | [http://localhost:8088/superset/dashboard/boc-executive-lakehouse/](http://localhost:8088/superset/dashboard/boc-executive-lakehouse/) | Gold-mart dashboard |
+| Trino | [https://localhost:8085](https://localhost:8085) | SQL over Delta and PostgreSQL |
+| MinIO Console | [http://localhost:9001](http://localhost:9001) | S3-compatible object storage |
+| Keycloak | [http://localhost:8082](http://localhost:8082) | Identity and SSO |
+| Ranger | [http://localhost:6080](http://localhost:6080) | Authorization policies |
+| Atlas | [http://localhost:21000](http://localhost:21000) | Metadata and lineage |
+| Solr | [http://localhost:8983](http://localhost:8983) | Ranger audit index |
+| Kafka UI | [http://localhost:8089](http://localhost:8089) | Governance broker and topics |
+
+Browser-facing ports bind to localhost. Trino uses a self-signed development TLS certificate, so the browser may warn about the certificate.
+
+## Accounts and secrets
+
+Passwords and client secrets are deliberately not copied into this README. Use the values in the private, Git-ignored `Lakehouse/.env` file on your machine; never commit or share that file. The variables used by the services are:
+
+| System/account | Username or identity | Secret variable in `.env` |
+|---|---|---|
+| PostgreSQL | `POSTGRES_USER` | `POSTGRES_PASSWORD` |
+| MinIO | `MINIO_ROOT_USER` | `MINIO_ROOT_PASSWORD` |
+| Keycloak administrator | `KEYCLOAK_ADMIN` | `KEYCLOAK_ADMIN_PASSWORD` |
+| Keycloak `boc` realm users | Demo users imported from `keycloak/realm-export.json` | Managed in the local Keycloak realm |
+| Ranger administrator | `admin` | `RANGER_ADMIN_PASSWORD` |
+| Atlas administrator | `admin` | `ATLAS_ADMIN_PASSWORD` |
+| Superset local bootstrap | `admin` | `SUPERSET_ADMIN_PASSWORD` (optional; Keycloak SSO is the normal sign-in) |
+| Ranger OIDC client | `ranger` | `RANGER_SSO_CLIENT_SECRET` |
+| Ranger user-sync OIDC client | `ranger-usersync` | `RANGER_USERSYNC_SECRET` |
+| Atlas OIDC client | `atlas` | `ATLAS_SSO_CLIENT_SECRET` |
+| Superset OIDC client | `superset` | `SUPERSET_OIDC_CLIENT_SECRET` |
+| Trino OIDC client | `trino` | `TRINO_OIDC_CLIENT_SECRET` |
+| Superset signing key | — | `SUPERSET_SECRET_KEY` |
+| PII masking key | — | `PII_MASK_KEY` |
+
+Superset and Trino use Keycloak SSO/OAuth in this full-stack setup. The `boc` realm includes local demo accounts for `admin`, `data_engineer`, `analyst`, `risk_officer`, `data_steward`, and `auditor`; their passwords are managed in the local Keycloak realm, not this README. The optional Superset local bootstrap account is not the normal sign-in. The imported Keycloak realm is applied when its data directory is first initialized; changing the realm export does not overwrite an existing realm. If credentials or client secrets are rotated, update the matching realm client and `.env` value together.
+
+These are development services and credentials only. Do not expose the stack publicly or reuse its credentials in production.
+
+## Data flow and components
+
+```text
+BOC simulator -> Lakehouse/volumes/landing -> Spark Bronze -> Silver -> Gold
+                                                                |
+                                                                +-> PostgreSQL marts -> Superset
+MinIO stores Delta data; Trino queries Delta and PostgreSQL catalogs.
+Atlas/Ranger/Keycloak/Kafka provide governance and identity integrations.
+```
+
+- The simulator writes synthetic NDJSON files to `volumes/landing`; it does not publish simulator events to Kafka.
+- Spark scans settled landing files, tracks processed-file modification times in `volumes/spark-checkpoints/bronze_watermark.json`, and writes Delta data to MinIO.
+- Bronze processes at most 600 files per run. Its scheduler timeout is 900 seconds, so a large backlog may take several runs. Check `spark-jobs` logs and `audit.ingest_log`; do not delete landing files just to clear a backlog.
+- Silver standardizes and deduplicates records, masks selected identifiers, and records data-quality outcomes.
+- Gold refreshes analytical marts in PostgreSQL for Superset and Trino. The dashboard bootstrap updates its own datasets, charts, and dashboard rather than deleting unrelated Superset content.
+- Kafka topics are provisioned for governance and lineage integrations. They remain empty until their producers publish events.
+
+## Common operations
+
+Run these commands from `Lakehouse`:
+
+```powershell
+.\manage.ps1 status
+.\manage.ps1 logs
+.\manage.ps1 logs spark-jobs
+.\manage.ps1 seed
+.\manage.ps1 down
+```
+
+`seed` re-runs repeat-safe Superset Gold dataset and dashboard metadata provisioning; it does not rebuild the Spark Gold tables. `down` stops containers but preserves data. `reset` is destructive: it removes persistent container volumes and local `volumes` data, and asks for confirmation before proceeding.
+
+For health and detailed diagnostics:
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose-governance.yml -f docker-compose-governance.override.yml --profile hooks ps
+docker compose -f docker-compose.yml -f docker-compose-governance.yml -f docker-compose-governance.override.yml --profile hooks logs --tail=100 spark-jobs
+Invoke-WebRequest http://localhost:8088/health
+Invoke-WebRequest http://localhost:8082/health/ready
+Invoke-WebRequest http://localhost:8089
+Invoke-WebRequest -SkipCertificateCheck https://localhost:8085/v1/info
+```
+
+## Troubleshooting
+
+- **A service is still starting:** Check its health and logs; first startup and image downloads can take several minutes.
+- **Keycloak is unhealthy during first startup:** Check `docker compose ... logs --tail=150 keycloak` for a killed Java process. The development profile reserves up to 768 MB for Keycloak; close other memory-heavy applications and ensure Docker Desktop has enough available memory before retrying.
+- **Dashboard missing:** Run `.\manage.ps1 seed` and inspect Superset logs.
+- **Charts have no data:** Confirm the Gold marts have been refreshed, then inspect Spark logs and audit rows.
+- **SSO fails:** Check Keycloak readiness, the client redirect URI, and that each OIDC client secret matches between `.env` and the `boc` realm. For local callbacks, use `localhost` or `127.0.0.1` on port `8088`.
+- **Realm edits do not appear:** Existing Keycloak data is persistent; update the running realm through the Keycloak Admin Console or Admin REST API. Do not delete the Keycloak volume as a shortcut.
+- **Simulator returns HTTP 507:** Check the simulator `/api/stats` endpoint, available disk space, and existing landing data.
+- **Docker image pull reports an authentication error:** Refresh Docker credentials with `docker logout docker.io` and `docker login`. Do not put registry credentials directly in a command.
+- **Keycloak reports a missing PostgreSQL schema:** Create the schema in the existing database, preserving its data, then restart Keycloak:
+
+  ```powershell
+  docker exec lakehouse-postgres-1 psql -U boc_user -d boc_lakehouse -c "CREATE SCHEMA IF NOT EXISTS keycloak AUTHORIZATION boc_user;"
+  ```
+
+- **Solr cannot write its audit core:** Check the `solr_data` volume permissions before changing anything. Do not use `docker compose down -v` to fix routine service failures.
+
+The prototype uses single-node services and development-grade authentication/TLS defaults. It does not provide production high availability, secret rotation, public ingress, or guaranteed end-to-end lineage.

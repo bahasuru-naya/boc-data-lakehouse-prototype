@@ -1,0 +1,27 @@
+{
+  "authentication": {
+    "class": "solr.BasicAuthPlugin",
+    "blockUnknown": true,
+    "forwardCredentials": false,
+    "credentials": {
+      "solr": "IV0EHq1OnNrj6gvRC4vFwClZI1mRtVz7RJy1cN8jVJ0= ZBfGgLx6Qd9LqV3XJy9sY3Q1JmR8KvN7cCkX5pZ1lM4="
+    },
+    "realm": "BOC Solr",
+    "forwardCredentials": false
+  },
+  "authorization": {
+    "class": "solr.RuleBasedAuthorizationPlugin",
+    "permissions": [
+      {"name": "all-collection-admin", "role": "admin", "collection": "*"},
+      {"name": "ranger-audit-read", "role": "ranger", "collection": "ranger_audits", "permission": "read"},
+      {"name": "ranger-audit-write", "role": "ranger", "collection": "ranger_audits", "permission": "write"},
+      {"name": "atlas-read", "role": "atlas", "collection": "*", "permission": "read"},
+      {"name": "atlas-write", "role": "atlas", "collection": "*", "permission": "write"}
+    ],
+    "user-role": {
+      "solr": ["admin"],
+      "ranger": ["ranger"],
+      "atlas": ["atlas"]
+    }
+  }
+}

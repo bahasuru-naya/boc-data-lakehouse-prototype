@@ -65,13 +65,17 @@ services:
     depends_on:
       minio:
         condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET}
     networks:
       - boc-internal
     entrypoint: >
       /bin/sh -c "
-      until mc alias set local http://minio:9000 minioadmin MinioLake2026!; do echo 'Waiting for MinIO...'; sleep 2; done;
-      mc mb local/boclakehouse --ignore-existing;
-      mc version enable local/boclakehouse;
+      until mc alias set local http://minio:9000 \"$${MINIO_ROOT_USER}\" \"$${MINIO_ROOT_PASSWORD}\"; do echo 'Waiting for MinIO...'; sleep 2; done;
+      mc mb local/$${MINIO_BUCKET} --ignore-existing;
+      mc version enable local/$${MINIO_BUCKET};
       echo 'MinIO init complete';
       "
 
@@ -191,8 +195,11 @@ services:
       LANDING_DIR: /data/landing
       SPARK_EXECUTOR_MEMORY: 1024m
       SPARK_DRIVER_MEMORY: 512m
+      BRONZE_WATERMARK: /state/bronze_watermark.json
+      BRONZE_MAX_FILES_PER_RUN: 600
     volumes:
       - ./volumes/landing:/data/landing:ro
+      - ./volumes/spark-checkpoints:/state
       - ./spark/jobs:/app/jobs:ro
     networks:
       - boc-internal
@@ -210,16 +217,22 @@ services:
       minio:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8085:8080"
+      - "127.0.0.1:8085:8443"
+    environment:
+      TRINO_OAUTH2_CLIENT_SECRET: ${TRINO_OIDC_CLIENT_SECRET}
     volumes:
       - ./trino/catalog:/etc/trino/catalog:ro
-      - ./trino/config.properties:/etc/trino/config.properties:ro
       - ./trino/jvm.config:/etc/trino/jvm.config:ro
       - ./trino/access-control/rules.json:/etc/trino/access-control/rules.json:ro
+      - ./trino/access-control.properties:/etc/trino/access-control.properties:ro
+      - ./trino/group-provider.properties:/etc/trino/group-provider.properties:ro
+      - ./trino/groups.txt:/etc/trino/groups.txt:ro
+      - ./trino/start-trino.sh:/etc/trino/start-trino.sh:ro
+    entrypoint: ["/bin/sh", "/etc/trino/start-trino.sh"]
     networks:
       - boc-internal
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/v1/info"]
+      test: ["CMD-SHELL", "code=$$(curl -k -sS -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/v1/info) && { [ \"$$code\" = 200 ] || [ \"$$code\" = 401 ]; }"]
       interval: 15s
       timeout: 10s
       retries: 10
@@ -228,7 +241,10 @@ services:
 
   # ─────────────────────────── Superset ─────────────────────────────
   superset:
-    image: apache/superset:3.1.0
+    image: boc-superset:3.1.0
+    build:
+      context: ./superset
+      dockerfile: Dockerfile
     mem_limit: 512m
     memswap_limit: 512m
     cpus: "0.5"
@@ -239,16 +255,22 @@ services:
       - "127.0.0.1:8088:8088"
     environment:
       SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
-      DATABASE_URL: postgresql+psycopg2://boc_user:BocLake2026!@postgres:5432/boc_lakehouse
+      SQLALCHEMY_DATABASE_URI: "postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      BOC_GOLD_DATABASE_URI: "postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+      SUPERSET_OIDC_CLIENT_SECRET: ${SUPERSET_OIDC_CLIENT_SECRET:-superset-secret-2026}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-admin}
       PYTHONPATH: /app/pythonpath
     volumes:
       - ./superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+      - ./superset/init:/app/superset/init:ro
     command: >
       /bin/sh -c "
       superset db upgrade &&
-      superset fab create-admin --username admin --firstname Admin --lastname User --email admin@boc.lk --password admin 2>/dev/null || true &&
       superset init &&
-      superset run -h 0.0.0.0 -p 8088 --with-threads --reload --debugger
+      python /app/superset/init/ensure_admin.py &&
+      python /app/superset/init/rebuild_dashboard.py &&
+      python /app/superset/init/validate_dashboard.py &&
+      superset run -h 0.0.0.0 -p 8088 --with-threads
       "
     networks:
       - boc-internal

@@ -1,0 +1,7 @@
+admin:admin
+data_engineer:admin,data_engineer
+data_steward:admin,data_steward
+analyst:analyst
+risk_officer:risk_officer
+data_user:data_engineer,analyst,risk_officer,data_steward,auditor
+auditor:auditor

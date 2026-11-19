@@ -6,8 +6,8 @@ Runs lightweight periodic micro-batches:
   - Gold Aggregations: every 20 minutes
   - Governance & Retention: daily at 02:00 IST
 
-Uses a pipeline execution lock to prevent queue collisions on single-worker
-Spark clusters (2 CPU cores, 2048 MB heap).
+Uses a pipeline execution lock to serialize jobs on the single-worker Spark
+cluster while retaining scheduled Silver and Gold runs behind Bronze work.
 """
 
 import os
@@ -37,10 +37,10 @@ def run_pipeline_step(script_name: str, timeout_sec: int = 600):
         log.error("Job script not found: %s", script_path)
         return
 
-    # Non-blocking lock acquisition: prevent Spark cluster queue deadlock
+    # Keep one Spark application active, but don't discard a due downstream job.
     if not pipeline_lock.acquire(blocking=False):
-        log.info("Another Spark pipeline is currently executing. Postponing %s to next interval cycle.", script_name)
-        return
+        log.info("Another Spark pipeline is active; waiting to run %s.", script_name)
+        pipeline_lock.acquire()
 
     try:
         log.info(">>> Executing job: %s", script_name)
@@ -60,10 +60,17 @@ def run_pipeline_step(script_name: str, timeout_sec: int = 600):
             if proc.stderr:
                 for line in proc.stderr.strip().split("\n")[-15:]:
                     log.error("  [%s:ERR] %s", script_name, line)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         log.error("<<< Job %s timed out after %d seconds", script_name, timeout_sec)
-    except Exception as e:
-        log.error("<<< Job %s raised unhandled exception: %s", script_name, e)
+        for label, output in (("OUT", exc.stdout), ("ERR", exc.stderr)):
+            if output:
+                if isinstance(output, bytes):
+                    output = output.decode("utf-8", errors="replace")
+                lines = [line.strip() for line in output.replace("\r", "\n").splitlines()]
+                for line in [line for line in lines if line][-15:]:
+                    log.error("  [%s:%s] %s", script_name, label, line)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.exception("<<< Job %s could not be launched: %s", script_name, exc)
     finally:
         pipeline_lock.release()
 
@@ -75,7 +82,7 @@ def main():
 
     # 1. Bronze ingestion (every 90 seconds)
     scheduler.add_job(
-        func=lambda: run_pipeline_step("bronze_ingest", timeout_sec=300),
+        func=lambda: run_pipeline_step("bronze_ingest", timeout_sec=900),
         trigger=IntervalTrigger(seconds=90),
         id="job_bronze_ingest",
         name="Bronze Landing Ingestion",
@@ -123,7 +130,7 @@ def main():
 
     # Kick off bronze immediately on boot
     log.info("Running initial bootstrap bronze ingestion...")
-    run_pipeline_step("bronze_ingest", timeout_sec=300)
+    run_pipeline_step("bronze_ingest", timeout_sec=900)
 
     scheduler.start()
     log.info("Scheduler active. Active jobs: bronze (90s), silver (10m), gold (20m), governance (daily 02:00)")

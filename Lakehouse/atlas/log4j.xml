@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN" monitorInterval="30">
+  <Properties>
+    <Property name="LOG_DIR">${sys:atlas.log.dir:/opt/apache-atlas/logs}</Property>
+    <Property name="LOG_PATTERN">%d{ISO8601} %-5p [%t] %c{1}: %m%n</Property>
+    <Property name="LOG_PATTERN_DETAILED">%d{ISO8601} %-5p [%t] %c{2} (%F:%L) - %m%n</Property>
+  </Properties>
+
+  <Appenders>
+    <Console name="Console" target="SYSTEM_OUT">
+      <PatternLayout pattern="${LOG_PATTERN}"/>
+    </Console>
+
+    <RollingFile name="File" fileName="${LOG_DIR}/application.log"
+                 filePattern="${LOG_DIR}/application-%d{yyyy-MM-dd}.log.gz">
+      <PatternLayout pattern="${LOG_PATTERN_DETAILED}"/>
+      <Policies>
+        <TimeBasedTriggeringPolicy interval="1" modulate="true"/>
+        <SizeBasedTriggeringPolicy size="100 MB"/>
+      </Policies>
+      <DefaultRolloverStrategy max="30">
+        <Delete basePath="${LOG_DIR}" maxDepth="1">
+          <IfFileName glob="application-*.log.gz"/>
+          <IfLastModified age="30d"/>
+        </Delete>
+      </DefaultRolloverStrategy>
+    </RollingFile>
+
+    <RollingFile name="AuditFile" fileName="${LOG_DIR}/audit.log"
+                 filePattern="${LOG_DIR}/audit-%d{yyyy-MM-dd}.log.gz">
+      <PatternLayout pattern="${LOG_PATTERN}"/>
+      <Policies>
+        <TimeBasedTriggeringPolicy interval="1" modulate="true"/>
+        <SizeBasedTriggeringPolicy size="50 MB"/>
+      </Policies>
+      <DefaultRolloverStrategy max="90"/>
+    </RollingFile>
+
+    <RollingFile name="ErrorFile" fileName="${LOG_DIR}/error.log"
+                 filePattern="${LOG_DIR}/error-%d{yyyy-MM-dd}.log.gz">
+      <PatternLayout pattern="${LOG_PATTERN_DETAILED}"/>
+      <Policies>
+        <SizeBasedTriggeringPolicy size="50 MB"/>
+      </Policies>
+      <DefaultRolloverStrategy max="30"/>
+      <Filters>
+        <ThresholdFilter level="ERROR" onMatch="ACCEPT" onMismatch="DENY"/>
+      </Filters>
+    </RollingFile>
+  </Appenders>
+
+  <Loggers>
+    <Root level="INFO">
+      <AppenderRef ref="Console"/>
+      <AppenderRef ref="File"/>
+      <AppenderRef ref="ErrorFile"/>
+    </Root>
+
+    <Logger name="org.apache.atlas" level="INFO" additivity="false">
+      <AppenderRef ref="Console"/>
+      <AppenderRef ref="File"/>
+      <AppenderRef ref="ErrorFile"/>
+    </Logger>
+
+    <Logger name="org.apache.atlas.audit" level="INFO" additivity="false">
+      <AppenderRef ref="AuditFile"/>
+    </Logger>
+
+    <Logger name="org.apache.atlas.repository" level="INFO"/>
+    <Logger name="org.apache.atlas.web" level="INFO"/>
+    <Logger name="org.apache.atlas.hook" level="INFO"/>
+    <Logger name="org.apache.atlas.kafka" level="INFO"/>
+    <Logger name="org.apache.atlas.solr" level="WARN"/>
+    <Logger name="org.springframework" level="WARN"/>
+    <Logger name="org.hibernate" level="WARN"/>
+    <Logger name="com.zaxxer.hikari" level="WARN"/>
+
+    <Logger name="org.apache.kafka" level="WARN"/>
+    <Logger name="org.apache.zookeeper" level="WARN"/>
+    <Logger name="org.apache.solr" level="WARN"/>
+  </Loggers>
+</Configuration>

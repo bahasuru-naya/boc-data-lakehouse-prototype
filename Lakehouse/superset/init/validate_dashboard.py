@@ -7,8 +7,12 @@ with app.app_context():
     from superset.models.slice import Slice
     from superset.models.dashboard import Dashboard
 
-    slices = db.session.query(Slice).all()
-    print(f"Slices: {len(slices)}")
+    dash = db.session.query(Dashboard).filter_by(slug="boc-executive-lakehouse").first()
+    if not dash or not dash.slices:
+        raise SystemExit("Dashboard boc-executive-lakehouse is missing or has no charts")
+
+    slices = dash.slices
+    print(f"Dashboard slices: {len(slices)}")
     all_ok = True
     for s in slices:
         t_cols = {c.column_name for c in s.datasource.columns}
@@ -22,11 +26,9 @@ with app.app_context():
             status = "OK"
         print(f"  [{status}] {s.slice_name}")
 
-    dash = db.session.query(Dashboard).filter_by(slug="boc-executive-lakehouse").first()
-    if dash:
-        print(f"Dashboard: {dash.dashboard_title} (published={dash.published}, slices={len(dash.slices)})")
-    else:
-        print("Dashboard: NOT FOUND")
+    print(f"Dashboard: {dash.dashboard_title} (published={dash.published}, slices={len(dash.slices)})")
 
     if all_ok:
         print("\nAll charts validated OK - dashboard should work in browser!")
+    else:
+        raise SystemExit("Dashboard chart validation failed")

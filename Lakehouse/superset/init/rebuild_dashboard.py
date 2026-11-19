@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""
-Rebuild BOC Executive Lakehouse Dashboard with correct column names.
-Drops all existing slices and the dashboard, then recreates cleanly.
-"""
+"""Build or update the BOC dashboard without touching other dashboards."""
 import json
+import os
 
 from superset.app import create_app
 
@@ -13,22 +11,111 @@ with app.app_context():
     from superset import db
     from superset.models.slice import Slice
     from superset.models.dashboard import Dashboard
+    from superset.models.core import Database
     from superset.connectors.sqla.models import SqlaTable
     from flask_appbuilder.security.sqla.models import User
 
     admin = db.session.query(User).filter_by(username='admin').first()
+    if admin is None:
+        raise RuntimeError("Superset admin user is missing; create it before building the dashboard")
 
-    # ── 1. Wipe old slices & dashboard ──────────────────────────────────────
-    for s in db.session.query(Slice).all():
-        db.session.delete(s)
-    for d in db.session.query(Dashboard).all():
-        db.session.delete(d)
-    db.session.commit()
-    print("Cleaned up old slices & dashboards.")
+    gold_uri = os.environ.get("BOC_GOLD_DATABASE_URI")
+    if not gold_uri:
+        raise RuntimeError("BOC_GOLD_DATABASE_URI is required to provision the Gold datasets")
 
-    # ── 2. Fetch datasets keyed by table_name ────────────────────────────────
-    tables = {t.table_name: t for t in db.session.query(SqlaTable).all()}
+    gold_database = db.session.query(Database).filter_by(
+        database_name="BOC Gold Mart (PostgreSQL)"
+    ).first()
+    if gold_database is None:
+        gold_database = Database(
+            database_name="BOC Gold Mart (PostgreSQL)",
+            sqlalchemy_uri=gold_uri,
+            expose_in_sqllab=True,
+            allow_run_async=False,
+            allow_ctas=False,
+            allow_cvas=False,
+            allow_dml=False,
+        )
+        db.session.add(gold_database)
+        db.session.commit()
+    elif gold_database.sqlalchemy_uri != gold_uri:
+        gold_database.sqlalchemy_uri = gold_uri
+        db.session.commit()
+
+    table_descriptions = {
+        "txn_volume_hourly": "Hourly transaction volume and amounts by source and channel",
+        "customer_360": "Customer segment, district, KYC and risk summaries",
+        "atm_health_snapshot": "ATM health and cash-level snapshots",
+        "card_auth_summary": "Card authorization counts and approval rates",
+        "fx_rates_latest": "Latest foreign-exchange rates",
+        "fraud_alert_dashboard": "Fraud and AML alert summaries",
+        "interbank_net_positions": "Interbank net settlement positions",
+        "channel_usage_daily": "Daily digital-channel usage and failures",
+        "lending_portfolio": "Loan portfolio and delinquency summaries",
+        "remittance_inflows": "Remittance totals by country and currency",
+    }
+
+    for table_name, description in table_descriptions.items():
+        dataset = db.session.query(SqlaTable).filter_by(
+            database_id=gold_database.id,
+            schema="gold",
+            table_name=table_name,
+        ).first()
+        if dataset is None:
+            dataset = SqlaTable(
+                table_name=table_name,
+                schema="gold",
+                database=gold_database,
+                description=description,
+                owners=[admin],
+            )
+            db.session.add(dataset)
+            db.session.flush()
+        else:
+            dataset.description = description
+            dataset.owners = [admin]
+
+        dataset.fetch_metadata(commit=False)
+        db.session.commit()
+
+    dashboard = db.session.query(Dashboard).filter_by(slug="boc-executive-lakehouse").first()
+    previous_slices = list(dashboard.slices) if dashboard else []
+
+    tables = {
+        dataset.table_name: dataset
+        for dataset in db.session.query(SqlaTable).filter_by(
+            database_id=gold_database.id,
+            schema="gold",
+        ).all()
+    }
     print("Available tables:", list(tables.keys()))
+
+    security_manager = app.appbuilder.sm
+    gamma_role = security_manager.find_role("Gamma")
+    if gamma_role is None:
+        raise RuntimeError("Superset Gamma role is missing after `superset init`")
+
+    def grant_access(permission_name, resource_name):
+        permission_view = security_manager.find_permission_view_menu(
+            permission_name,
+            resource_name,
+        )
+        if permission_view is None:
+            security_manager.add_permission_view_menu(permission_name, resource_name)
+            permission_view = security_manager.find_permission_view_menu(
+                permission_name,
+                resource_name,
+            )
+        if permission_view is None:
+            raise RuntimeError(f"Unable to create {permission_name} permission for {resource_name}")
+        if permission_view not in gamma_role.permissions:
+            security_manager.add_permission_role(gamma_role, permission_view)
+        if permission_view not in gamma_role.permissions:
+            raise RuntimeError(f"Unable to grant {permission_name} permission to Gamma")
+
+    grant_access("database_access", gold_database.perm)
+    for dataset in tables.values():
+        grant_access("datasource_access", dataset.perm)
 
     slices = []
 
@@ -156,10 +243,11 @@ with app.app_context():
         order_col="total_lkr", order_desc=True,
     ))
 
-    db.session.commit()
-
-    # Filter out None results
     slices = [s for s in slices if s is not None]
+    if not slices:
+        raise RuntimeError("No Gold datasets were imported; refusing to publish an empty dashboard")
+
+    db.session.commit()
     print(f"Created {len(slices)} slices.")
 
     # ── 4. Build 2-column grid layout ────────────────────────────────────────
@@ -197,15 +285,48 @@ with app.app_context():
         position[current_row]["children"].append(chart_id)
 
     # ── 5. Create & publish Dashboard ────────────────────────────────────────
-    dash = Dashboard(
-        dashboard_title="Bank of Ceylon - Executive Lakehouse Dashboard",
-        slug="boc-executive-lakehouse",
-        published=True,
-        position_json=json.dumps(position),
-        slices=slices,
-        owners=[admin] if admin else [],
-    )
-    db.session.add(dash)
+    if dashboard:
+        dashboard.dashboard_title = "Bank of Ceylon - Executive Lakehouse Dashboard"
+        dashboard.published = True
+        dashboard.position_json = json.dumps(position)
+        dashboard.slices = slices
+        dashboard.owners = [admin]
+        dashboard.roles = [
+            role
+            for role in (
+                app.appbuilder.sm.find_role("Admin"),
+                app.appbuilder.sm.find_role("Gamma"),
+            )
+            if role is not None
+        ]
+        dash = dashboard
+    else:
+        dash = Dashboard(
+            dashboard_title="Bank of Ceylon - Executive Lakehouse Dashboard",
+            slug="boc-executive-lakehouse",
+            published=True,
+            position_json=json.dumps(position),
+            slices=slices,
+            owners=[admin],
+            roles=[
+                role
+                for role in (
+                    app.appbuilder.sm.find_role("Admin"),
+                    app.appbuilder.sm.find_role("Gamma"),
+                )
+                if role is not None
+            ],
+        )
+        db.session.add(dash)
     db.session.commit()
+
+    for previous_slice in previous_slices:
+        still_used = db.session.query(Dashboard.id).filter(
+            Dashboard.slices.any(Slice.id == previous_slice.id)
+        ).first()
+        if still_used is None:
+            db.session.delete(previous_slice)
+    db.session.commit()
+
     print(f"Dashboard '{dash.dashboard_title}' created  (id={dash.id}, slug={dash.slug})")
     print("URL: http://localhost:8088/superset/dashboard/boc-executive-lakehouse/")

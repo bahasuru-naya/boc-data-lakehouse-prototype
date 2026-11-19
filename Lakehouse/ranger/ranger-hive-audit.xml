@@ -1,0 +1,156 @@
+<!-- Ranger Hive Plugin Audit Configuration -->
+<!-- Place in Hive Metastore classpath: /opt/hive/conf/ranger-hive-audit.xml -->
+<!-- For production: deploy Ranger Hive plugin on Hive Metastore -->
+
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <!-- Ranger Plugin Configuration -->
+  <property>
+    <name>ranger.plugin.hive.service.name</name>
+    <value>boc_hadoop</value>
+    <description>Ranger service name for Hive</description>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.policy.rest.url</name>
+    <value>http://ranger-admin:6080</value>
+    <description>Ranger Admin REST URL</description>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.policy.rest.client.user</name>
+    <value>admin</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.policy.rest.client.password</name>
+    <value>RangerAdmin2026!</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.policy.source.impl</name>
+    <value>org.apache.ranger.admin.client.RangerAdminRESTClient</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.policy.pollIntervalMs</name>
+    <value>30000</value>
+    <description>Policy refresh interval (30 seconds)</description>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.policy.cache.dir</name>
+    <value>/opt/ranger/hive/policycache</value>
+  </property>
+
+  <!-- Audit Configuration -->
+  <property>
+    <name>xasecure.audit.is.enabled</name>
+    <value>true</value>
+  </property>
+
+  <property>
+    <name>xasecure.audit.destination.solr</name>
+    <value>true</value>
+  </property>
+
+  <property>
+    <name>xasecure.audit.destination.solr.urls</name>
+    <value>http://solr:8983/solr/ranger_audits</value>
+  </property>
+
+  <property>
+    <name>xasecure.audit.destination.solr.user</name>
+    <value>ranger</value>
+  </property>
+
+  <property>
+    <name>xasecure.audit.destination.solr.password</name>
+    <value>ranger-solr-2026</value>
+  </property>
+
+  <property>
+    <name>xasecure.audit.destination.solr.batch.size</name>
+    <value>50</value>
+  </property>
+
+  <property>
+    <name>xasecure.audit.destination.solr.interval.ms</name>
+    <value>1000</value>
+  </property>
+
+  <!-- Kafka Audit (alternative) -->
+  <property>
+    <name>xasecure.audit.destination.kafka</name>
+    <value>true</value>
+  </property>
+
+  <property>
+    <name>xasecure.audit.destination.kafka.brokerlist</name>
+    <value>kafka:9092</value>
+  </property>
+
+  <property>
+    <name>xasecure.audit.destination.kafka.topic</name>
+    <value>ranger_audits</value>
+  </property>
+
+  <!-- HDFS Audit (for file-based backup) -->
+  <property>
+    <name>xasecure.audit.destination.hdfs</name>
+    <value>false</value>
+  </property>
+
+  <!-- Authentication -->
+  <property>
+    <name>ranger.plugin.hive.authentication.type</name>
+    <value>OAUTH2</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.oauth2.token.url</name>
+    <value>http://keycloak:8080/realms/boc/protocol/openid-connect/token</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.oauth2.client.id</name>
+    <value>ranger</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.oauth2.client.secret</name>
+    <value>ranger-secret-2026</value>
+  </property>
+
+  <!-- Row Filter & Column Masking -->
+  <property>
+    <name>ranger.plugin.hive.rowfilter.enabled</name>
+    <value>true</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.datamask.enabled</name>
+    <value>true</value>
+  </property>
+
+  <!-- Performance -->
+  <property>
+    <name>ranger.plugin.hive.evalThreadPoolSize</name>
+    <value>10</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.accessCheckCacheEnabled</name>
+    <value>true</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.accessCheckCacheSize</name>
+    <value>10000</value>
+  </property>
+
+  <property>
+    <name>ranger.plugin.hive.accessCheckCacheTTLMs</name>
+    <value>30000</value>
+  </property>
+</configuration>

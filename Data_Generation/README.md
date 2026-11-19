@@ -1,38 +1,40 @@
-# BOC Source Simulator (synthetic data only)
+# BOC Source Simulator
 
-Generates fake, BOC-style operational data from 19 source systems, streams it in real time and uploads scheduled batches to
-per-system endpoints. A dashboard configures everything. Python 3.9+ standard library only; no installs.
+The simulator generates synthetic operational data for 19 banking-style source systems. It uses Python's standard library and does not connect to real BOC services or data.
 
-    cd boc_sim
-    python3 server.py                # http://127.0.0.1:8080
-    python3 server.py --port 9000 --lake /data/lake --host 0.0.0.0
+## Run locally
 
-## What it simulates (see "Source catalogue" tab for evidence per system)
-Core banking (ICBS / Fiserv Signature), Teller, BOC Flex mobile, Internet banking, C Flex Corporate, ATM/CDM/CRM, Cards,
-IPG, BOC Connect agents, Interbank (CEFTS/LankaQR/RTGS/SLIPS), Treasury (Finacle), Trade finance & remittances, Lending,
-Fraud/AML, CRM/KYC, 1975 contact centre, Digi centres/kiosks, GL/Finance (batch-first), Infra/security logs.
+From PowerShell:
 
-## Data contract
-Every record is an envelope:
-`event_id, source_system, event_type, event_time, emitted_at, ingest_mode (stream|batch), schema_version, synthetic:true, payload{...}`
-Customers, accounts, cards, ATMs, agents and merchants come from one shared synthetic population, so IDs join across systems
-(e.g. `customer_id`, `account_no`, `card_token`). Core-banking postings maintain running balances.
+```powershell
+Set-Location .\Data_Generation
+python server.py --host 127.0.0.1 --port 8080
+```
 
-## Delivery
-* Streaming: NDJSON micro-batches via HTTP POST (flush every N ms or max records). Also live via `GET /api/stream?system=<id|all>` (SSE).
-* Batch: scheduled (interval or daily at HH:MM Colombo time) or "Run now"; json / ndjson / csv.
-* Headers sent: `X-BOC-Source`, `X-BOC-Mode`, `X-BOC-Dataset`, `X-BOC-Records`, `X-BOC-Format` (+ your auth header).
-* Endpoint type `http` (any URL, per system, separate batch URL optional) or `file` (write to a folder).
-* Default endpoint is the built-in sink `/sink/<system>` writing a Hive-partitioned landing zone:
-  `data_lake/landing/<system>/stream/dt=YYYY-MM-DD/hh=HH/mmMM.ndjson`
-  `data_lake/landing/<system>/batch/<dataset>/dt=.../hh=.../<dataset>-<ts>.<ext>`
-* Retries 3x with backoff; a failing endpoint shows in the dashboard. Landing zone has a size cap (default 500 MB).
+Open [http://localhost:8080](http://localhost:8080). In Docker Compose the service listens on port `8090` and writes into the shared `Lakehouse/volumes/landing` directory.
 
-## Realism / testing knobs
-Per-system event mix weights, rate, daily pattern (Colombo time, month-end spike), and injectable data-quality faults:
-malformed fields, duplicates (same `event_id`), late-arriving events (`event_time` older than `emitted_at`).
+## Deliveries
 
-## Caveats
-* Real BOC internals are not public. System list is from public sources; payload schemas are realistic approximations.
-* The dashboard has no authentication and binds to localhost by default. Do not expose it publicly.
-* Brand names (billers, merchants, other banks) are descriptive labels only; all people, NICs, accounts and cards are random.
+- Streaming deliveries use newline-delimited JSON (NDJSON), grouped by source system and minute.
+- Batch deliveries support JSON, NDJSON, and CSV.
+- The default built-in sink writes to `data_lake/landing` when running locally. The Compose stack mounts `Lakehouse/volumes/landing` at `/data/landing`.
+- HTTP endpoints can be configured per source system; file endpoints can write to a selected directory.
+- Failed HTTP deliveries are retried. The simulator dashboard reports recent successes and failures.
+
+The default landing-zone capacity is 5,120 MB. Change the simulator configuration or dashboard setting if more space is needed. A capacity rejection is reported as HTTP 507; check the configured limit and available disk space before retrying. Do not remove the landing directory to recover from a capacity error unless its data is intentionally disposable.
+
+## Monitoring and safety
+
+The dashboard and API have no authentication. Bind to localhost and do not expose them to an untrusted network. Useful local endpoints include:
+
+- `GET /api/stats` — event, delivery, capacity, and queue counters.
+- `GET /api/config` — current simulator configuration.
+- `GET /api/stream?system=<id|all>` — Server-Sent Events stream.
+
+Generated envelopes include `event_id`, `source_system`, `event_type`, `event_time`, `emitted_at`, `ingest_mode`, `schema_version`, `synthetic`, and `payload`. IDs and payloads are fictional and intended for prototype testing only.
+
+## Data-quality controls
+
+The UI supports event-rate and mix settings, daily patterns, and optional malformed, duplicate, or late-arriving records. These controls are useful for testing downstream quality checks; they do not represent actual BOC transaction behavior.
+
+See the [Lakehouse guide](../Lakehouse/README.md) for the Spark landing-zone ingestion workflow.

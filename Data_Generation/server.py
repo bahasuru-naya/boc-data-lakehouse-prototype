@@ -54,7 +54,7 @@ def default_system_cfg(meta, base_url):
 
 def default_config(base_url):
     return {"global": {"running": True, "rate_multiplier": 1.0, "diurnal": False, "seed": 42, "pool_size": 5000,
-                       "landing_cap_mb": 500, "base_url": base_url},
+                       "landing_cap_mb": 5120, "base_url": base_url},
             "systems": {s["id"]: default_system_cfg(s, base_url) for s in G.SYSTEMS}}
 
 
@@ -123,12 +123,14 @@ class Landing:
                     pass
         self.bytes = total
 
-    def write(self, sid, mode, dataset, ext, data, nrec, root=None):
+    def write(self, sid, mode, dataset, ext, data, nrec, root=None, max_bytes=None):
         t = G.now()
         root = os.path.abspath(root) if root else self.root
         parts = [root, "landing", sid, mode] + ([dataset] if mode == "batch" and dataset else []) + [f"dt={t:%Y-%m-%d}", f"hh={t:%H}"]
         d = os.path.join(*parts)
         with self.lock:
+            if root == self.root and max_bytes is not None and self.bytes + len(data) > max_bytes:
+                raise LandingCapacityError
             os.makedirs(d, exist_ok=True)
             if mode == "stream":
                 path = os.path.join(d, f"mm{t:%M}.ndjson")
@@ -147,6 +149,10 @@ class Landing:
             st["last"] = G.iso(t)
             st["last_file"] = os.path.relpath(path, root)
         return path
+
+class LandingCapacityError(Exception):
+    pass
+
 
     def summary(self):
         out = {}
@@ -347,13 +353,13 @@ class Engine:
     def flush(self, sid):
         stt = self.states[sid]
         recs, stt.buf = stt.buf, []
-        if self.inflight > 300:
-            stt.st["dropped"] += len(recs)
-            stt.st["last_error"] = "backpressure: delivery queue full, dropped micro-batch"
-            return
-        body = ("\n".join(json.dumps(r, separators=(",", ":")) for r in recs) + "\n").encode()
         with self.lock:
+            if self.inflight >= 300:
+                stt.st["dropped"] += len(recs)
+                stt.st["last_error"] = "backpressure: delivery queue full, dropped micro-batch"
+                return
             self.inflight += 1
+        body = ("\n".join(json.dumps(r, separators=(",", ":")) for r in recs) + "\n").encode()
         self.pool.submit(self._deliver_task, sid, body, "stream", "", "ndjson", len(recs))
 
     def _deliver_task(self, sid, body, mode, dataset, fmt, n):
@@ -372,7 +378,8 @@ class Engine:
         ctype = {"json": "application/json", "ndjson": "application/x-ndjson", "csv": "text/csv"}[fmt]
         if ep["type"] == "file":
             try:
-                self.landing.write(sid, mode, dataset, ext, body, nrec, root=ep["file_dir"] or None)
+                cap_bytes = int(self.cfg["global"]["landing_cap_mb"] * 1_000_000)
+                self.landing.write(sid, mode, dataset, ext, body, nrec, root=ep["file_dir"] or None, max_bytes=cap_bytes)
                 stt.st["ok"] += 1
                 stt.st["bytes"] += len(body)
                 return True, "file written"
@@ -401,6 +408,7 @@ class Engine:
                 err = f"HTTP {code}"
             except urllib.error.HTTPError as e:
                 err = f"HTTP {e.code} {e.reason}"
+                e.close()
                 if 400 <= e.code < 500 and e.code != 429:
                     break
             except Exception as e:
@@ -665,12 +673,22 @@ class H(BaseHTTPRequestHandler):
             return self._send(404, {"error": "unknown system"})
         if mode == "test":
             return self._send(200, {"ok": True, "test": True})
-        if e.landing.bytes > e.cfg["global"]["landing_cap_mb"] * 1e6:
-            return self._send(507, {"error": "landing zone cap reached - clear it or raise the cap"})
         fmt = self.headers.get("X-BOC-Format", "ndjson")
         n = int(self.headers.get("X-BOC-Records") or 0)
         ds = self.headers.get("X-BOC-Dataset", "")
-        e.landing.write(sid, "batch" if mode == "batch" else "stream", ds, fmt if fmt in ("json", "ndjson", "csv") else "ndjson", body, n)
+        cap_bytes = int(e.cfg["global"]["landing_cap_mb"] * 1_000_000)
+        try:
+            e.landing.write(
+                sid,
+                "batch" if mode == "batch" else "stream",
+                ds,
+                fmt if fmt in ("json", "ndjson", "csv") else "ndjson",
+                body,
+                n,
+                max_bytes=cap_bytes,
+            )
+        except LandingCapacityError:
+            return self._send(507, {"error": "landing zone cap reached; increase the cap to continue delivery"})
         return self._send(200, {"ok": True, "records": n})
 
     # ---- server-sent events: live tail
