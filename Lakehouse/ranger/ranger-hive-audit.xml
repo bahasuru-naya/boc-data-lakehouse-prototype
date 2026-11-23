@@ -1,8 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
 <!-- Ranger Hive Plugin Audit Configuration -->
 <!-- Place in Hive Metastore classpath: /opt/hive/conf/ranger-hive-audit.xml -->
 <!-- For production: deploy Ranger Hive plugin on Hive Metastore -->
-
-<?xml version="1.0" encoding="UTF-8"?>
 <configuration>
   <!-- Ranger Plugin Configuration -->
   <property>

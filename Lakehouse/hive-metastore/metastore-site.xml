@@ -10,15 +10,15 @@
   </property>
   <property>
     <name>javax.jdo.option.ConnectionUserName</name>
-    <value>boc_user</value>
+    <value>${env.POSTGRES_USER}</value>
   </property>
   <property>
     <name>javax.jdo.option.ConnectionPassword</name>
-    <value>BocLake2026!</value>
+    <value>${env.POSTGRES_PASSWORD}</value>
   </property>
   <property>
     <name>hive.metastore.warehouse.dir</name>
-    <value>s3a://boclakehouse/warehouse</value>
+    <value>s3a://${env.MINIO_BUCKET}/warehouse</value>
   </property>
   <property>
     <name>hive.metastore.uris</name>
@@ -30,11 +30,11 @@
   </property>
   <property>
     <name>fs.s3a.access.key</name>
-    <value>minioadmin</value>
+    <value>${env.MINIO_ROOT_USER}</value>
   </property>
   <property>
     <name>fs.s3a.secret.key</name>
-    <value>MinioLake2026!</value>
+    <value>${env.MINIO_ROOT_PASSWORD}</value>
   </property>
   <property>
     <name>fs.s3a.path.style.access</name>

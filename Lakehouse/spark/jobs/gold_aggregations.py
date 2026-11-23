@@ -19,15 +19,18 @@ log = logging.getLogger("gold_aggregations")
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.window import Window
 
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
 SPARK_MASTER     = os.environ.get("SPARK_MASTER",        "spark://spark-master:7077")
-SPARK_DRIVER_MEM = os.environ.get("SPARK_DRIVER_MEMORY", "512m")
-SPARK_EXEC_MEM   = os.environ.get("SPARK_EXECUTOR_MEMORY","1024m")
+SPARK_DRIVER_MEM = os.environ.get("SPARK_DRIVER_MEMORY", "384m")
+SPARK_EXEC_MEM   = os.environ.get("SPARK_EXECUTOR_MEMORY","384m")
+SPARK_EXEC_OVERHEAD = os.environ.get("SPARK_EXECUTOR_MEMORY_OVERHEAD", "128m")
 
 MINIO_ENDPOINT   = os.environ.get("MINIO_ENDPOINT",      "http://minio:9000")
+MINIO_BUCKET     = os.environ.get("MINIO_BUCKET",        "boclakehouse")
 MINIO_ACCESS_KEY = os.environ.get("MINIO_ROOT_USER",     "minioadmin")
 MINIO_SECRET_KEY = os.environ.get("MINIO_ROOT_PASSWORD",  "MinioLake2026!")
 
@@ -48,7 +51,10 @@ def get_spark() -> SparkSession:
         .appName("BOC_Gold_Aggregations")
         .master(SPARK_MASTER)
         .config("spark.driver.memory", SPARK_DRIVER_MEM)
+        .config("spark.sql.warehouse.dir", f"s3a://{MINIO_BUCKET}/warehouse")
         .config("spark.executor.memory", SPARK_EXEC_MEM)
+        .config("spark.executor.memoryOverhead", SPARK_EXEC_OVERHEAD)
+        .config("spark.executor.cores", "1")
         .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
         .config("spark.hadoop.fs.s3a.endpoint", MINIO_ENDPOINT)
@@ -57,7 +63,7 @@ def get_spark() -> SparkSession:
         .config("spark.hadoop.fs.s3a.path.style.access", "true")
         .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
-        .config("spark.sql.shuffle.partitions", "4")
+        .config("spark.sql.shuffle.partitions", "2")
         .config("spark.default.parallelism", "4")
         .getOrCreate()
     )
@@ -65,10 +71,6 @@ def get_spark() -> SparkSession:
 
 def save_gold_table(df, table_name: str, job_id: str):
     if df is None:
-        return
-    count = df.count()
-    if count == 0:
-        log.info("No records to save for %s", table_name)
         return
 
     # Add lineage and cast dt to DateType
@@ -80,7 +82,7 @@ def save_gold_table(df, table_name: str, job_id: str):
     )
 
     delta_target = f"{GOLD_PATH_BASE}{table_name}/"
-    log.info("Saving %d records to Delta: %s", count, delta_target)
+    log.info("Saving Delta table %s to %s", table_name, delta_target)
     try:
         (
             out_df.write
@@ -90,12 +92,15 @@ def save_gold_table(df, table_name: str, job_id: str):
             .save(delta_target)
         )
     except Exception as e:
-        log.warning("Could not write Delta table %s: %s", table_name, e)
+        log.exception("Could not write Delta table %s", table_name)
+        raise RuntimeError(f"Delta write failed for {table_name}") from e
 
-    log.info("Saving %d records to PostgreSQL: gold.%s", count, table_name)
+    log.info("Saving PostgreSQL table gold.%s", table_name)
     try:
+        # Load from written Delta table to prevent duplicate evaluation of heavy aggregations
+        saved_df = out_df.sparkSession.read.format("delta").load(delta_target)
         (
-            out_df.write
+            saved_df.write
             .format("jdbc")
             .option("url", JDBC_URL)
             .option("dbtable", f"gold.{table_name}")
@@ -107,7 +112,8 @@ def save_gold_table(df, table_name: str, job_id: str):
             .save()
         )
     except Exception as e:
-        log.warning("Could not write JDBC table %s: %s", table_name, e)
+        log.exception("Could not write JDBC table %s", table_name)
+        raise RuntimeError(f"PostgreSQL write failed for {table_name}") from e
 
 
 def main():
@@ -134,7 +140,9 @@ def main():
         # 1. txn_volume_hourly (core_banking, teller, mobile_flex)
         # -------------------------------------------------------------------
         try:
-            tx_sub = get_silver_partition(["core_banking", "teller", "mobile_flex"])
+            tx_sub = get_silver_partition(["core_banking", "teller", "mobile_flex"]).filter(
+                F.col("p_amount").isNotNull()
+            )
             cols = set(tx_sub.columns)
             channel_col = F.coalesce(F.col("p_channel"), F.lit("SYSTEM")) if "p_channel" in cols else F.lit("SYSTEM")
             amt_col = F.col("p_amount") if "p_amount" in cols else F.lit(0.0)
@@ -150,7 +158,8 @@ def main():
             )
             save_gold_table(g1, "txn_volume_hourly", job_id)
         except Exception as e:
-            log.error("Failed building txn_volume_hourly: %s", e)
+            log.exception("Failed building txn_volume_hourly")
+            raise RuntimeError("Gold aggregation failed: txn_volume_hourly") from e
 
         # -------------------------------------------------------------------
         # 2. atm_health_snapshot (atm_network)
@@ -164,21 +173,40 @@ def main():
                     .filter(F.col("p_atm_id").isNotNull() & (F.length(F.trim(F.col("p_atm_id"))) > 0))
                     .groupBy("dt", "hour_of_day", F.col("p_atm_id").alias("atm_id"))
                     .agg(
-                        F.coalesce(F.first("p_atm_type"), F.lit("ATM")).alias("atm_type"),
-                        F.coalesce(F.first("p_state"), F.lit("IN_SERVICE")).alias("state"),
-                        F.coalesce(F.first("p_cash_level_pct"), F.lit(80)).alias("cash_level_pct"),
-                        F.coalesce(F.first("p_branch_code"), F.lit("001")).alias("branch_code")
+                        F.coalesce(F.first("p_atm_type", ignorenulls=True), F.lit("ATM")).alias("atm_type"),
+                        F.coalesce(
+                            F.max_by(
+                                "p_state",
+                                F.when(
+                                    F.col("p_state").isNotNull(),
+                                    F.struct(F.to_timestamp("event_time"), F.col("event_id")),
+                                ),
+                            ),
+                            F.lit("IN_SERVICE"),
+                        ).alias("state"),
+                        F.coalesce(
+                            F.max_by(
+                                "p_cash_level_pct",
+                                F.when(
+                                    F.col("p_cash_level_pct").isNotNull(),
+                                    F.struct(F.to_timestamp("event_time"), F.col("event_id")),
+                                ),
+                            ),
+                            F.lit(80),
+                        ).alias("cash_level_pct"),
+                        F.coalesce(F.first("p_branch_code", ignorenulls=True), F.lit("001")).alias("branch_code")
                     )
                 )
                 save_gold_table(g2, "atm_health_snapshot", job_id)
         except Exception as e:
-            log.error("Failed building atm_health_snapshot: %s", e)
+            log.exception("Failed building atm_health_snapshot")
+            raise RuntimeError("Gold aggregation failed: atm_health_snapshot") from e
 
         # -------------------------------------------------------------------
         # 3. card_auth_summary (cards)
         # -------------------------------------------------------------------
         try:
-            card_sub = get_silver_partition("cards")
+            card_sub = get_silver_partition("cards").filter(F.col("event_type") == "auth_request")
             cols = set(card_sub.columns)
             net_col = F.coalesce(F.col("p_network"), F.lit("VISA")) if "p_network" in cols else F.lit("VISA")
             type_col = F.coalesce(F.col("p_card_type"), F.lit("DEBIT")) if "p_card_type" in cols else F.lit("DEBIT")
@@ -197,7 +225,8 @@ def main():
             )
             save_gold_table(g3, "card_auth_summary", job_id)
         except Exception as e:
-            log.error("Failed building card_auth_summary: %s", e)
+            log.exception("Failed building card_auth_summary")
+            raise RuntimeError("Gold aggregation failed: card_auth_summary") from e
 
         # -------------------------------------------------------------------
         # 4. customer_360 (customer_kyc + lending)
@@ -211,43 +240,62 @@ def main():
                     .filter(F.col("masked_customer_id").isNotNull())
                     .groupBy("dt", "masked_customer_id")
                     .agg(
-                        F.coalesce(F.first("p_segment"), F.lit("MASS_RETAIL")).alias("segment"),
-                        F.coalesce(F.first("p_district"), F.lit("COLOMBO")).alias("district"),
-                        F.coalesce(F.first("p_language"), F.lit("SINHALA")).alias("language"),
-                        F.coalesce(F.first("p_account_count"), F.lit(1)).alias("account_count"),
-                        F.coalesce(F.first("p_status"), F.lit("VERIFIED")).alias("kyc_status"),
-                        F.lit("LOW").alias("risk_rating"),
-                        F.count(F.when(F.col("source_system") == "lending", 1)).alias("loan_count")
+                        F.coalesce(F.first("p_segment", ignorenulls=True), F.lit("MASS_RETAIL")).alias("segment"),
+                        F.coalesce(F.first("p_district", ignorenulls=True), F.lit("COLOMBO")).alias("district"),
+                        F.coalesce(F.first("p_language", ignorenulls=True), F.lit("SINHALA")).alias("language"),
+                        F.coalesce(F.first("p_account_count", ignorenulls=True), F.lit(1)).alias("account_count"),
+                        F.coalesce(F.first("p_status", ignorenulls=True), F.lit("VERIFIED")).alias("kyc_status"),
+                        F.lit("UNASSESSED").alias("risk_rating"),
+                        F.countDistinct(
+                            F.when(F.col("source_system") == "lending", F.col("p_loan_id"))
+                        ).alias("loan_count")
                     )
                 )
                 save_gold_table(g4, "customer_360", job_id)
         except Exception as e:
-            log.error("Failed building customer_360: %s", e)
+            log.exception("Failed building customer_360")
+            raise RuntimeError("Gold aggregation failed: customer_360") from e
 
         # -------------------------------------------------------------------
         # 5. fx_rates_latest (treasury)
         # -------------------------------------------------------------------
         try:
             fx_sub = get_silver_partition("treasury")
-            cols = set(fx_sub.columns)
-            pair_col = F.coalesce(F.col("p_pair"), F.lit("USD/LKR")) if "p_pair" in cols else F.lit("USD/LKR")
-            buy_col = F.coalesce(F.first("p_buy"), F.lit(300.0)).cast("decimal(12,4)") if "p_buy" in cols else F.lit(300.0).cast("decimal(12,4)")
-            sell_col = F.coalesce(F.first("p_sell"), F.lit(310.0)).cast("decimal(12,4)") if "p_sell" in cols else F.lit(310.0).cast("decimal(12,4)")
-            mid_val = F.coalesce(F.first("p_mid").cast("double"), F.first("p_rate"), F.lit(305.0)).cast("decimal(12,4)") if "p_mid" in cols else F.lit(305.0).cast("decimal(12,4)")
-            source_col = F.coalesce(F.first("p_source"), F.lit("SIMULATED_DEALING_DESK")) if "p_source" in cols else F.lit("SIMULATED_DEALING_DESK")
-            g5 = (
+            buy_col = F.coalesce(F.col("p_buy"), F.col("p_buy_tt"), F.col("p_buy_notes"))
+            sell_col = F.coalesce(F.col("p_sell"), F.col("p_sell_tt"), F.col("p_sell_notes"))
+            mid_col = F.coalesce(
+                F.col("p_mid").cast("double"),
+                (buy_col + sell_col) / 2,
+            )
+            fx_candidates = (
                 fx_sub
-                .groupBy("dt", pair_col.alias("pair"))
-                .agg(
+                .filter(F.col("p_pair").isNotNull())
+                .select(
+                    "dt",
+                    F.col("p_pair").alias("pair"),
                     buy_col.alias("buy"),
                     sell_col.alias("sell"),
-                    mid_val.alias("mid"),
-                    source_col.alias("source")
+                    mid_col.alias("mid"),
+                    F.coalesce(F.col("p_source"), F.lit("SIMULATED_DEALING_DESK")).alias("source"),
+                    "event_time",
+                    "event_id",
                 )
+                .filter(F.col("buy").isNotNull() & F.col("sell").isNotNull() & F.col("mid").isNotNull())
+            )
+            latest_rate = Window.partitionBy("dt", "pair").orderBy(
+                F.to_timestamp("event_time").desc_nulls_last(),
+                F.col("event_id").desc(),
+            )
+            g5 = (
+                fx_candidates
+                .withColumn("_rank", F.row_number().over(latest_rate))
+                .filter(F.col("_rank") == 1)
+                .select("dt", "pair", "buy", "sell", "mid", "source")
             )
             save_gold_table(g5, "fx_rates_latest", job_id)
         except Exception as e:
-            log.error("Failed building fx_rates_latest: %s", e)
+            log.exception("Failed building fx_rates_latest")
+            raise RuntimeError("Gold aggregation failed: fx_rates_latest") from e
 
         # -------------------------------------------------------------------
         # 6. fraud_alert_dashboard (fraud_aml)
@@ -256,26 +304,35 @@ def main():
             fraud_sub = get_silver_partition("fraud_aml")
             cols = set(fraud_sub.columns)
             severity_col = F.coalesce(F.col("p_severity"), F.lit("LOW")) if "p_severity" in cols else F.lit("LOW")
-            rule_col = F.first("p_rule_id") if "p_rule_id" in cols else F.lit("VEL-01")
+            top_rule_expr = (
+                F.coalesce(F.first("p_rule_id", ignorenulls=True), F.lit("VEL-01")).alias("top_rule")
+                if "p_rule_id" in cols
+                else F.first(F.lit("VEL-01")).alias("top_rule")
+            )
             g6 = (
                 fraud_sub
                 .groupBy("dt", "hour_of_day", severity_col.alias("severity"))
                 .agg(
-                    F.count("*").alias("alert_count"),
+                    F.countDistinct("p_alert_id").alias("alert_count"),
                     F.sum(F.when(F.col("event_type") == "case_opened", 1).otherwise(0)).alias("case_count"),
                     F.sum(F.when(F.col("event_type") == "str_filed", 1).otherwise(0)).alias("str_count"),
-                    F.coalesce(rule_col, F.lit("VEL-01")).alias("top_rule")
+                    top_rule_expr
                 )
             )
             save_gold_table(g6, "fraud_alert_dashboard", job_id)
         except Exception as e:
-            log.error("Failed building fraud_alert_dashboard: %s", e)
+            log.exception("Failed building fraud_alert_dashboard")
+            raise RuntimeError("Gold aggregation failed: fraud_alert_dashboard") from e
 
         # -------------------------------------------------------------------
         # 7. interbank_net_positions (interbank)
         # -------------------------------------------------------------------
         try:
-            ib_sub = get_silver_partition("interbank")
+            ib_sub = get_silver_partition("interbank").filter(
+                F.col("p_counter_bank").isNotNull()
+                & F.col("p_direction").isin("IN", "OUT")
+                & F.col("p_amount").isNotNull()
+            )
             cols = set(ib_sub.columns)
             bank_col = F.coalesce(F.col("p_counter_bank"), F.lit("COMMERCIAL_BANK")) if "p_counter_bank" in cols else F.lit("COMMERCIAL_BANK")
             dir_col = F.col("p_direction") if "p_direction" in cols else F.lit("OUT")
@@ -295,7 +352,8 @@ def main():
             )
             save_gold_table(g7, "interbank_net_positions", job_id)
         except Exception as e:
-            log.error("Failed building interbank_net_positions: %s", e)
+            log.exception("Failed building interbank_net_positions")
+            raise RuntimeError("Gold aggregation failed: interbank_net_positions") from e
 
         # -------------------------------------------------------------------
         # 8. channel_usage_daily (mobile_flex, internet_banking)
@@ -304,71 +362,157 @@ def main():
             digi_sub = get_silver_partition(["mobile_flex", "internet_banking"])
             cols = set(digi_sub.columns)
             feat_col = F.coalesce(F.col("p_feature"), F.col("event_type"), F.lit("general")) if "p_feature" in cols else F.coalesce(F.col("event_type"), F.lit("general"))
-            status_col = F.col("p_status") if "p_status" in cols else F.lit("SUCCESS")
+            status_col = (
+                F.coalesce(F.col("p_status"), F.col("p_result"))
+                if "p_status" in cols and "p_result" in cols
+                else F.col("p_status") if "p_status" in cols
+                else F.col("p_result") if "p_result" in cols
+                else F.lit("SUCCESS")
+            )
+            session_count = (
+                F.coalesce(F.sum("p_sessions"), F.lit(0))
+                + F.countDistinct(
+                    F.when(F.col("p_sessions").isNull(), F.col("p_session_id"))
+                )
+                if "p_sessions" in cols
+                else F.countDistinct("p_session_id")
+                if "p_session_id" in cols
+                else F.count("*")
+            )
+            user_count = (
+                F.countDistinct("masked_customer_id")
+                + F.coalesce(F.sum("p_unique_users"), F.lit(0))
+                if "masked_customer_id" in cols and "p_unique_users" in cols
+                else F.countDistinct("masked_customer_id")
+                if "masked_customer_id" in cols
+                else F.sum("p_unique_users")
+                if "p_unique_users" in cols
+                else F.countDistinct("event_id")
+            )
+            failure_count = (
+                F.coalesce(F.sum("p_failures"), F.lit(0))
+                + F.sum(
+                    F.when(
+                        status_col.isin(
+                            "FAILED",
+                            "TIMEOUT",
+                            "REJECTED",
+                            "INSUFFICIENT_FUNDS",
+                            "WRONG_PIN",
+                            "DEVICE_NOT_BOUND",
+                        )
+                        | (F.col("event_type") == "app_error"),
+                        1,
+                    ).otherwise(0)
+                )
+                if "p_failures" in cols
+                else F.sum(
+                    F.when(
+                        status_col.isin(
+                            "FAILED",
+                            "TIMEOUT",
+                            "REJECTED",
+                            "INSUFFICIENT_FUNDS",
+                            "WRONG_PIN",
+                            "DEVICE_NOT_BOUND",
+                        )
+                        | (F.col("event_type") == "app_error"),
+                        1,
+                    ).otherwise(0)
+                )
+            )
             g8 = (
                 digi_sub
                 .groupBy("dt", "source_system", feat_col.alias("feature"))
                 .agg(
-                    F.count("*").alias("sessions"),
-                    F.countDistinct("event_id").alias("unique_users"),
-                    F.sum(F.when(status_col == "FAILED", 1).otherwise(0)).alias("failures"),
-                    F.lit(0.02).cast("decimal(5,4)").alias("failure_rate")
+                    session_count.alias("sessions"),
+                    user_count.alias("unique_users"),
+                    failure_count.alias("failures"),
+                )
+                .withColumn(
+                    "failure_rate",
+                    F.when(F.col("sessions") > 0, F.col("failures") / F.col("sessions"))
+                    .otherwise(F.lit(0.0))
+                    .cast("decimal(5,4)"),
                 )
             )
             save_gold_table(g8, "channel_usage_daily", job_id)
         except Exception as e:
-            log.error("Failed building channel_usage_daily: %s", e)
+            log.exception("Failed building channel_usage_daily")
+            raise RuntimeError("Gold aggregation failed: channel_usage_daily") from e
 
         # -------------------------------------------------------------------
         # 9. lending_portfolio (lending)
         # -------------------------------------------------------------------
         try:
             lend_sub = get_silver_partition("lending")
-            cols = set(lend_sub.columns)
-            prod_col = F.coalesce(F.col("p_product"), F.lit("PERSONAL")) if "p_product" in cols else F.lit("PERSONAL")
-            dpd_col = F.coalesce(F.col("p_dpd_bucket"), F.lit("CURRENT")) if "p_dpd_bucket" in cols else F.lit("CURRENT")
-            amt_col = F.col("p_amount") if "p_amount" in cols else F.lit(100000.0)
-            stage_col = F.col("p_stage_ifrs9") if "p_stage_ifrs9" in cols else F.lit(1)
+            loan_snapshot = lend_sub.filter(
+                F.col("p_loan_id").isNotNull() & F.col("p_outstanding").isNotNull()
+            )
+            latest_loan = Window.partitionBy("dt", "p_loan_id").orderBy(
+                F.to_timestamp("event_time").desc_nulls_last(),
+                F.col("event_id").desc(),
+            )
+            loan_snapshot = (
+                loan_snapshot
+                .withColumn("_rank", F.row_number().over(latest_loan))
+                .filter(F.col("_rank") == 1)
+            )
+            prod_col = F.coalesce(F.col("p_product"), F.lit("UNKNOWN"))
+            dpd_col = F.coalesce(
+                F.col("p_dpd_bucket"),
+                F.when(F.col("p_days_past_due") <= 30, "1-30")
+                .when(F.col("p_days_past_due") <= 90, "31-90")
+                .when(F.col("p_days_past_due") > 90, "90+"),
+                F.lit("UNKNOWN"),
+            )
+            amt_col = F.col("p_outstanding")
+            stage_col = F.col("p_stage_ifrs9")
             g9 = (
-                lend_sub
+                loan_snapshot
                 .groupBy("dt", prod_col.alias("product"), dpd_col.alias("dpd_bucket"))
                 .agg(
-                    F.count("*").alias("loan_count"),
-                    F.coalesce(F.sum(amt_col), F.lit(1000000.0)).cast("decimal(20,2)").alias("total_outstanding"),
-                    F.coalesce(F.avg(amt_col), F.lit(500000.0)).cast("decimal(20,2)").alias("avg_outstanding"),
-                    F.count(F.when(stage_col == 1, 1)).alias("stage_1_count"),
-                    F.count(F.when(stage_col == 2, 1)).alias("stage_2_count"),
-                    F.count(F.when(stage_col == 3, 1)).alias("stage_3_count")
+                    F.countDistinct("p_loan_id").alias("loan_count"),
+                    F.sum(amt_col).cast("decimal(20,2)").alias("total_outstanding"),
+                    F.avg(amt_col).cast("decimal(20,2)").alias("avg_outstanding"),
+                    F.countDistinct(F.when(stage_col == 1, F.col("p_loan_id"))).alias("stage_1_count"),
+                    F.countDistinct(F.when(stage_col == 2, F.col("p_loan_id"))).alias("stage_2_count"),
+                    F.countDistinct(F.when(stage_col == 3, F.col("p_loan_id"))).alias("stage_3_count")
                 )
             )
             save_gold_table(g9, "lending_portfolio", job_id)
         except Exception as e:
-            log.error("Failed building lending_portfolio: %s", e)
+            log.exception("Failed building lending_portfolio")
+            raise RuntimeError("Gold aggregation failed: lending_portfolio") from e
 
         # -------------------------------------------------------------------
         # 10. remittance_inflows (trade_finance)
         # -------------------------------------------------------------------
         try:
-            tf_sub = get_silver_partition("trade_finance")
-            cols = set(tf_sub.columns)
-            country_col = F.coalesce(F.col("p_sender_country"), F.lit("UAE")) if "p_sender_country" in cols else F.lit("UAE")
-            curr_col = F.coalesce(F.col("p_currency"), F.lit("USD")) if "p_currency" in cols else F.lit("USD")
-            fcy_col = F.col("p_amount_fcy") if "p_amount_fcy" in cols else F.lit(5000.0)
-            lkr_col = F.col("p_amount_lkr") if "p_amount_lkr" in cols else F.lit(1500000.0)
-            rate_col = F.col("p_rate") if "p_rate" in cols else F.lit(305.0)
+            tf_sub = get_silver_partition("trade_finance").filter(
+                (F.col("event_type") == "remittance_inward")
+                & F.col("p_amount_fcy").isNotNull()
+                & F.col("p_amount_lkr").isNotNull()
+            )
+            country_col = F.coalesce(F.col("p_sender_country"), F.lit("UNKNOWN"))
+            curr_col = F.coalesce(F.col("p_currency"), F.lit("UNKNOWN"))
+            fcy_col = F.col("p_amount_fcy")
+            lkr_col = F.col("p_amount_lkr")
+            rate_col = F.col("p_rate")
             g10 = (
                 tf_sub
                 .groupBy("dt", country_col.alias("sender_country"), curr_col.alias("currency"))
                 .agg(
                     F.count("*").alias("txn_count"),
-                    F.coalesce(F.sum(fcy_col), F.lit(5000.0)).cast("decimal(20,2)").alias("total_fcy"),
-                    F.coalesce(F.sum(lkr_col), F.lit(1500000.0)).cast("decimal(20,2)").alias("total_lkr"),
-                    F.coalesce(F.avg(rate_col), F.lit(305.0)).cast("decimal(10,4)").alias("avg_rate")
+                    F.sum(fcy_col).cast("decimal(20,2)").alias("total_fcy"),
+                    F.sum(lkr_col).cast("decimal(20,2)").alias("total_lkr"),
+                    F.avg(rate_col).cast("decimal(10,4)").alias("avg_rate")
                 )
             )
             save_gold_table(g10, "remittance_inflows", job_id)
         except Exception as e:
-            log.error("Failed building remittance_inflows: %s", e)
+            log.exception("Failed building remittance_inflows")
+            raise RuntimeError("Gold aggregation failed: remittance_inflows") from e
 
         duration_ms = int((datetime.datetime.now() - start_time).total_seconds() * 1000)
         log.info("Gold aggregations finished successfully in %d ms", duration_ms)

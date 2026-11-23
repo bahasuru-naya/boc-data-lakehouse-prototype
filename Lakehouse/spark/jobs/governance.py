@@ -10,6 +10,7 @@ Enforces retention policies:
 import os
 import sys
 import time
+import json
 import datetime
 import logging
 
@@ -26,6 +27,7 @@ except ImportError:
     log.warning("psycopg2 not available – database maintenance skipped")
 
 LANDING_DIR = os.environ.get("LANDING_DIR", "/data/landing")
+WATERMARK_FILE = os.environ.get("BRONZE_WATERMARK", "/state/bronze_watermark.json")
 PG_HOST     = os.environ.get("POSTGRES_HOST", "postgres")
 PG_PORT     = int(os.environ.get("POSTGRES_PORT", "5432"))
 PG_DB       = os.environ.get("POSTGRES_DB", "boc_lakehouse")
@@ -34,28 +36,54 @@ PG_PASS     = os.environ.get("POSTGRES_PASSWORD", "BocLake2026!")
 
 
 def prune_landing_zone(max_age_hours=24):
-    """Delete NDJSON files from the landing directory older than max_age_hours."""
+    """Delete old NDJSON files only after Bronze recorded their ingestion."""
     if not os.path.isdir(LANDING_DIR):
         log.info("Landing directory %s does not exist yet.", LANDING_DIR)
+        return
+
+    try:
+        with open(WATERMARK_FILE, "r", encoding="utf-8") as watermark_file:
+            watermark = json.load(watermark_file)
+        if not isinstance(watermark, dict):
+            raise ValueError("Bronze watermark must be a JSON object")
+    except (OSError, ValueError) as exc:
+        log.warning("Skipping landing retention; Bronze watermark is unavailable: %s", exc)
         return
 
     now_ts = time.time()
     cutoff_ts = now_ts - (max_age_hours * 3600)
     deleted_count = 0
     reclaimed_bytes = 0
+    deleted_paths = []
 
     for root, _, files in os.walk(LANDING_DIR):
         for f in files:
-            if f.endswith(".ndjson") or f.endswith(".json") or f.endswith(".csv"):
+            if f.endswith(".ndjson"):
                 file_path = os.path.join(root, f)
                 try:
                     stat = os.stat(file_path)
-                    if stat.st_mtime < cutoff_ts:
+                    processed_mtime = watermark.get(file_path)
+                    if (
+                        stat.st_mtime < cutoff_ts
+                        and isinstance(processed_mtime, (int, float))
+                        and abs(processed_mtime - stat.st_mtime) < 1e-6
+                    ):
                         reclaimed_bytes += stat.st_size
                         os.remove(file_path)
                         deleted_count += 1
+                        deleted_paths.append(file_path)
                 except Exception as e:
                     log.warning("Could not delete %s: %s", file_path, e)
+
+    if deleted_paths:
+        for file_path in deleted_paths:
+            watermark.pop(file_path, None)
+        temporary_path = f"{WATERMARK_FILE}.tmp"
+        with open(temporary_path, "w", encoding="utf-8") as watermark_file:
+            json.dump(watermark, watermark_file)
+            watermark_file.flush()
+            os.fsync(watermark_file.fileno())
+        os.replace(temporary_path, WATERMARK_FILE)
 
     log.info("Pruned %d files (%.2f MB) from landing zone", deleted_count, reclaimed_bytes / (1024 * 1024))
 
@@ -65,6 +93,7 @@ def run_database_retention():
     if not psycopg2:
         return
 
+    conn = None
     try:
         conn = psycopg2.connect(
             host=PG_HOST, port=PG_PORT, dbname=PG_DB,
@@ -90,10 +119,7 @@ def run_database_retention():
             "remittance_inflows"
         ]
         for tbl in gold_tables:
-            try:
-                cur.execute(f"DELETE FROM gold.{tbl} WHERE dt < CURRENT_DATE - 90")
-            except Exception as ex:
-                log.warning("Could not prune gold.%s: %s", tbl, ex)
+            cur.execute(f"DELETE FROM gold.{tbl} WHERE dt < CURRENT_DATE - 90")
 
         # 3. Data Quality health check
         cur.execute(
@@ -116,10 +142,13 @@ def run_database_retention():
 
         conn.commit()
         cur.close()
-        conn.close()
 
     except Exception as e:
-        log.error("Database retention error: %s", e)
+        log.exception("Database retention error")
+        raise
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def main():

@@ -1,110 +1,59 @@
--- BOC Lakehouse - Governance Databases
--- Creates databases and users for Keycloak, Ranger, Atlas
--- Run after core databases are initialized
+-- Governance database roles and grants.
+-- The official Postgres image runs init scripts as POSTGRES_USER; use psql
+-- conditional blocks so this remains safe on a fresh or partially initialized volume.
 
--- Keycloak connects to boc_lakehouse and stores its tables in this schema.
-\c boc_lakehouse;
-CREATE SCHEMA IF NOT EXISTS keycloak AUTHORIZATION CURRENT_USER;
+DO $bootstrap$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ranger_admin') THEN
+        CREATE ROLE ranger_admin LOGIN PASSWORD 'RangerAdmin2026!';
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ranger_audit') THEN
+        CREATE ROLE ranger_audit LOGIN PASSWORD 'RangerAudit2026!';
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'atlas_admin') THEN
+        CREATE ROLE atlas_admin LOGIN PASSWORD 'AtlasAdmin2026!';
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'atlas_readonly') THEN
+        CREATE ROLE atlas_readonly LOGIN PASSWORD 'AtlasReadOnly2026!';
+    END IF;
+END
+$bootstrap$;
 
--- ========================================================================
--- KEYCLOAK DATABASE
--- ========================================================================
-CREATE DATABASE keycloak_db;
-CREATE USER keycloak_user WITH ENCRYPTED PASSWORD 'KeycloakDB2026!';
-GRANT ALL PRIVILEGES ON DATABASE keycloak_db TO keycloak_user;
-ALTER USER keycloak_user CREATEDB;
+-- Keycloak, Ranger, and Atlas use these databases as defined in Compose.
+SELECT 'CREATE DATABASE ranger_db OWNER ranger_admin'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'ranger_db')\gexec
+SELECT 'CREATE DATABASE atlas_db OWNER atlas_admin'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'atlas_db')\gexec
 
-\c keycloak_db;
-GRANT ALL ON SCHEMA public TO keycloak_user;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO keycloak_user;
-
--- ========================================================================
--- RANGER DATABASE
--- ========================================================================
-CREATE DATABASE ranger_db;
-CREATE USER ranger_admin WITH ENCRYPTED PASSWORD 'RangerAdmin2026!';
+GRANT ALL PRIVILEGES ON DATABASE boc_lakehouse TO boc_user;
+GRANT USAGE, CREATE ON SCHEMA public TO boc_user;
 GRANT ALL PRIVILEGES ON DATABASE ranger_db TO ranger_admin;
-ALTER USER ranger_admin CREATEDB;
-
-\c ranger_db;
-GRANT ALL ON SCHEMA public TO ranger_admin;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO ranger_admin;
-
--- Ranger audit user (read-only for reporting)
-CREATE USER ranger_audit WITH ENCRYPTED PASSWORD 'RangerAudit2026!';
+GRANT ALL PRIVILEGES ON DATABASE atlas_db TO atlas_admin;
 GRANT CONNECT ON DATABASE ranger_db TO ranger_audit;
+GRANT CONNECT ON DATABASE atlas_db TO atlas_readonly;
+
+\c boc_lakehouse
+CREATE SCHEMA IF NOT EXISTS keycloak AUTHORIZATION boc_user;
+GRANT ALL ON SCHEMA keycloak TO boc_user;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+\c ranger_db
+GRANT ALL ON SCHEMA public TO ranger_admin;
+ALTER DEFAULT PRIVILEGES FOR ROLE ranger_admin IN SCHEMA public GRANT ALL ON TABLES TO ranger_admin;
+ALTER DEFAULT PRIVILEGES FOR ROLE ranger_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO ranger_admin;
 GRANT USAGE ON SCHEMA public TO ranger_audit;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO ranger_audit;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ranger_audit;
+ALTER DEFAULT PRIVILEGES FOR ROLE ranger_admin IN SCHEMA public GRANT SELECT ON TABLES TO ranger_audit;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- ========================================================================
--- ATLAS DATABASE
--- ========================================================================
-CREATE DATABASE atlas_db;
-CREATE USER atlas_admin WITH ENCRYPTED PASSWORD 'AtlasAdmin2026!';
-GRANT ALL PRIVILEGES ON DATABASE atlas_db TO atlas_admin;
-ALTER USER atlas_admin CREATEDB;
-
-\c atlas_db;
+\c atlas_db
 GRANT ALL ON SCHEMA public TO atlas_admin;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO atlas_admin;
-
--- Atlas read-only user (for reporting/BI)
-CREATE USER atlas_readonly WITH ENCRYPTED PASSWORD 'AtlasReadOnly2026!';
-GRANT CONNECT ON DATABASE atlas_db TO atlas_readonly;
+ALTER DEFAULT PRIVILEGES FOR ROLE atlas_admin IN SCHEMA public GRANT ALL ON TABLES TO atlas_admin;
+ALTER DEFAULT PRIVILEGES FOR ROLE atlas_admin IN SCHEMA public GRANT ALL ON SEQUENCES TO atlas_admin;
 GRANT USAGE ON SCHEMA public TO atlas_readonly;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO atlas_readonly;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO atlas_readonly;
-
--- ========================================================================
--- CROSS-DATABASE PERMISSIONS (for reporting)
--- ========================================================================
--- Allow ranger_admin to read from hive_metastore for policy validation
-\c hive_metastore;
-GRANT USAGE ON SCHEMA public TO ranger_admin;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO ranger_admin;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ranger_admin;
-
--- Allow atlas_admin to read from hive_metastore for metadata import
-GRANT USAGE ON SCHEMA public TO atlas_admin;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO atlas_admin;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO atlas_admin;
-
--- ========================================================================
--- EXTENSIONS (if needed)
--- ========================================================================
-\c keycloak_db;
+ALTER DEFAULT PRIVILEGES FOR ROLE atlas_admin IN SCHEMA public GRANT SELECT ON TABLES TO atlas_readonly;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-
-\c ranger_db;
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-
-\c atlas_db;
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-
--- ========================================================================
--- PERFORMANCE SETTINGS
--- ========================================================================
--- These are applied per-database
-\c keycloak_db;
-ALTER SYSTEM SET work_mem = '16MB';
-ALTER SYSTEM SET maintenance_work_mem = '128MB';
-
-\c ranger_db;
-ALTER SYSTEM SET work_mem = '16MB';
-ALTER SYSTEM SET maintenance_work_mem = '128MB';
-
-\c atlas_db;
-ALTER SYSTEM SET work_mem = '32MB';
-ALTER SYSTEM SET maintenance_work_mem = '256MB';
-
--- ========================================================================
--- VERIFICATION QUERIES
--- ========================================================================
--- Run these to verify setup:
--- \c keycloak_db; \dt
--- \c ranger_db; \dt
--- \c atlas_db; \dt
+CREATE EXTENSION IF NOT EXISTS pgcrypto;

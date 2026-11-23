@@ -1,6 +1,8 @@
 -- 03_audit_schema.sql
 -- Create audit schema and tables for ingest logging, job execution metrics, and data quality tracking
 
+\c boc_lakehouse;
+
 CREATE SCHEMA IF NOT EXISTS audit;
 
 -- Ingestion tracking per file and system

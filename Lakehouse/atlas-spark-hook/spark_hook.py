@@ -7,13 +7,9 @@ import os
 import json
 import time
 import logging
-import threading
-from datetime import datetime
 from typing import Dict, Any, List, Optional
 import requests
 from kafka import KafkaProducer, KafkaConsumer
-from pyspark.sql import SparkSession
-from pyspark.sql.streaming import StreamingQueryListener
 
 # Configuration
 ATLAS_SERVER_URL = os.getenv("ATLAS_SERVER_URL", "http://atlas:21000")
@@ -22,6 +18,7 @@ ATLAS_PASSWORD = os.getenv("ATLAS_PASSWORD", "AtlasAdmin2026!")
 SPARK_MASTER = os.getenv("SPARK_MASTER", "spark://spark-master:7077")
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "spark_job_events")
+KAFKA_OUTPUT_TOPIC = os.getenv("KAFKA_OUTPUT_TOPIC", "ATLAS_LINEAGE")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -163,7 +160,7 @@ class AtlasSparkHook:
         self.send_to_atlas(process)
 
         # Also send to Kafka
-        self.send_to_kafka(KAFKA_TOPIC, app_id, {
+        self.send_to_kafka(KAFKA_OUTPUT_TOPIC, app_id, {
             "appId": app_id,
             "appName": app_name,
             "user": user,

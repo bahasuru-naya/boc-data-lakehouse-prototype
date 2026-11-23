@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BOC Data Lakehouse — Central Architecture & Real-Time Health Dashboard</title>
+  <style>
+    :root {
+      --bg-dark: #0b0f19;
+      --bg-card: #131b2e;
+      --bg-card-hover: #1a253e;
+      --border-color: #233152;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --accent: #8b5cf6;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --stopped: #64748b;
+      --radius: 10px;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    /* Header */
+    header {
+      background: linear-gradient(180deg, #162036 0%, #0f172a 100%);
+      border-bottom: 1px solid var(--border-color);
+      padding: 16px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+    }
+    .header-left { display: flex; align-items: center; gap: 16px; }
+    .logo-badge {
+      background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 1px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      box-shadow: 0 0 15px rgba(59, 130, 246, 0.4);
+    }
+    .header-title h1 { font-size: 20px; font-weight: 700; color: #fff; }
+    .header-title p { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .header-right { display: flex; align-items: center; gap: 18px; }
+
+    /* Live connection indicator */
+    .live-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 14px;
+      border-radius: 20px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: var(--success);
+    }
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: currentColor;
+      box-shadow: 0 0 10px currentColor;
+      animation: pulse 1.8s infinite;
+    }
+    @keyframes pulse {
+      0% { opacity: 0.4; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.15); }
+      100% { opacity: 0.4; transform: scale(0.9); }
+    }
+
+    /* RAM Barometer & KPIs */
+    .kpi-row {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr 1fr;
+      gap: 16px;
+      padding: 20px 28px 10px 28px;
+    }
+    .kpi-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    }
+    .kpi-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text-muted); }
+    .kpi-val { font-size: 26px; font-weight: 800; margin: 6px 0; color: #fff; display: flex; align-items: baseline; gap: 8px; }
+    .kpi-sub { font-size: 12px; color: var(--text-dim); }
+
+    /* RAM Progress Bar */
+    .ram-bar-container {
+      width: 100%;
+      height: 10px;
+      background-color: #1e293b;
+      border-radius: 5px;
+      overflow: hidden;
+      margin-top: 10px;
+      border: 1px solid #334155;
+    }
+    .ram-bar-fill {
+      height: 100%;
+      width: 0%;
+      transition: width 0.5s ease, background-color 0.5s ease;
+      background: linear-gradient(90deg, #10b981, #3b82f6);
+    }
+
+    /* Main Container */
+    main { flex: 1; padding: 10px 28px 40px 28px; display: flex; flex-direction: column; gap: 24px; }
+
+    /* Architecture Topology Section */
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .section-header h2 {
+      font-size: 16px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Architecture Grid (Tiers) */
+    .arch-tiers {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .arch-tier {
+      background: rgba(19, 27, 46, 0.7);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+    }
+    .tier-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--primary);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .tier-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+    }
+
+    /* Service Node Card */
+    .service-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+      position: relative;
+    }
+    .service-card:hover {
+      transform: translateY(-2px);
+      border-color: #3b82f6;
+      box-shadow: 0 6px 18px rgba(59, 130, 246, 0.15);
+    }
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .service-meta { display: flex; flex-direction: column; }
+    .service-name { font-size: 14px; font-weight: 700; color: #fff; }
+    .service-sub { font-size: 11px; color: var(--text-muted); margin-top: 1px; font-family: var(--font-mono); }
+    
+    .status-badge {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      padding: 3px 8px;
+      border-radius: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .badge-healthy { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #059669; }
+    .badge-starting { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid #d97706; }
+    .badge-unhealthy, .badge-error { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #dc2626; }
+    .badge-stopped { background: rgba(100, 116, 139, 0.2); color: #94a3b8; border: 1px solid #475569; }
+
+    /* Card Mini Stats */
+    .card-stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 8px 10px;
+      background: rgba(11, 15, 25, 0.6);
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.04);
+    }
+    .stat-item { display: flex; flex-direction: column; font-size: 10px; color: var(--text-dim); }
+    .stat-item span { font-size: 12px; font-weight: 700; color: #e2e8f0; margin-top: 2px; }
+
+    /* Card Action Links */
+    .card-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .btn {
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      border-radius: 5px;
+      cursor: pointer;
+      border: none;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+    .btn-primary { background-color: var(--primary); color: #fff; }
+    .btn-primary:hover { background-color: var(--primary-hover); }
+    .btn-secondary { background-color: #1e293b; color: #cbd5e1; border: 1px solid var(--border-color); }
+    .btn-secondary:hover { background-color: #334155; }
+    .btn-disabled { opacity: 0.35; pointer-events: none; }
+
+    /* Live Table Section */
+    .table-container {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      overflow-x: auto;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13px;
+    }
+    th {
+      background-color: #162036;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-color);
+    }
+    td {
+      padding: 12px 16px;
+      border-bottom: 1px solid rgba(35, 49, 82, 0.6);
+      color: var(--text-main);
+    }
+    tr:hover td { background-color: rgba(255, 255, 255, 0.02); }
+    .font-mono { font-family: var(--font-mono); }
+
+    /* Modal for Logs */
+    .modal-overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.75);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    .modal-content {
+      background-color: #0f172a;
+      border: 1px solid #334155;
+      border-radius: var(--radius);
+      width: 90%;
+      max-width: 900px;
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.6);
+    }
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-title { font-size: 15px; font-weight: 700; color: #fff; }
+    .close-btn {
+      background: none; border: none; color: var(--text-muted);
+      font-size: 20px; cursor: pointer; padding: 4px;
+    }
+    .close-btn:hover { color: #fff; }
+    .log-terminal {
+      padding: 16px 20px;
+      background-color: #050811;
+      color: #38bdf8;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      overflow-y: auto;
+      flex: 1;
+      white-space: pre-wrap;
+      max-height: 60vh;
+      border-bottom-left-radius: var(--radius);
+      border-bottom-right-radius: var(--radius);
+    }
+    .log-err { color: #f87171; font-weight: 700; }
+    .log-warn { color: #fbbf24; }
+
+    /* Footer */
+    footer {
+      padding: 16px 28px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-dim);
+      border-top: 1px solid var(--border-color);
+      background-color: #0a0e18;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <header>
+    <div class="header-left">
+      <div class="logo-badge">BOC LAKEHOUSE</div>
+      <div class="header-title">
+        <h1>Central Architecture & Health Monitor</h1>
+        <p>Real-Time Container Telemetry & 7.45 GB RAM Ceiling Guard</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <div id="live-indicator" class="live-status">
+        <span class="pulse-dot"></span>
+        <span id="live-text">LIVE STREAMING</span>
+      </div>
+      <div id="last-updated" style="font-size: 12px; color: var(--text-muted); font-family: var(--font-mono);">
+        Connecting...
+      </div>
+    </div>
+  </header>
+
+  <!-- Top KPIs & RAM Budget Guard -->
+  <div class="kpi-row">
+    <!-- Docker RAM Barometer -->
+    <div class="kpi-card" style="border-left: 4px solid var(--primary);">
+      <div>
+        <div class="kpi-label">Cluster Docker RAM Consumption</div>
+        <div class="kpi-val">
+          <span id="ram-used">0.00 GB</span>
+          <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ 7.45 GB Limit</span>
+        </div>
+        <div class="kpi-sub" id="ram-headroom">Headroom remaining: Calculating...</div>
+      </div>
+      <div class="ram-bar-container">
+        <div id="ram-bar" class="ram-bar-fill"></div>
+      </div>
+    </div>
+
+    <!-- Active Containers -->
+    <div class="kpi-card" style="border-left: 4px solid var(--success);">
+      <div class="kpi-label">Active Stack Containers</div>
+      <div class="kpi-val" id="container-counts">0 / 0</div>
+      <div class="kpi-sub" id="container-health-breakdown">0 healthy, 0 starting</div>
+    </div>
+
+    <!-- Overall Stack Health -->
+    <div class="kpi-card" style="border-left: 4px solid var(--accent);">
+      <div class="kpi-label">Overall Health Status</div>
+      <div class="kpi-val" id="stack-health-val" style="font-size: 22px;">ONLINE</div>
+      <div class="kpi-sub" id="stack-health-sub">All core services healthy</div>
+    </div>
+
+    <!-- Simulator & Data Pipeline -->
+    <div class="kpi-card" style="border-left: 4px solid var(--warning);">
+      <div class="kpi-label">Simulator Data Throughput</div>
+      <div class="kpi-val" id="sim-eps">0.0 EPS</div>
+      <div class="kpi-sub" id="sim-events">0 events total generated</div>
+    </div>
+  </div>
+
+  <main>
+    <!-- Architecture Diagram / Tiers -->
+    <div class="section-header">
+      <h2>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+        Lakehouse Architecture & Service Topology
+      </h2>
+      <div style="font-size: 12px; color: var(--text-muted);">
+        Auto-refreshes every 2 seconds
+      </div>
+    </div>
+
+    <div class="arch-tiers" id="arch-tiers-container">
+      <!-- Generated dynamically by renderArchitecture() -->
+    </div>
+
+    <!-- Real-time Container Table -->
+    <div class="section-header" style="margin-top: 10px;">
+      <h2>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
+        Real-Time Container Performance & Status
+      </h2>
+    </div>
+
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Service Name</th>
+            <th>Container ID / Name</th>
+            <th>Tier</th>
+            <th>State / Health</th>
+            <th>CPU %</th>
+            <th>RAM Usage</th>
+            <th>RAM Limit</th>
+            <th>RAM %</th>
+            <th>Net I/O</th>
+            <th>Port</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="container-table-body">
+          <tr><td colspan="11" style="text-align: center; color: var(--text-dim); padding: 30px;">Loading container telemetry...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <!-- Log Modal -->
+  <div class="modal-overlay" id="log-modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div class="modal-title" id="modal-container-name">Container Logs</div>
+        <button class="close-btn" onclick="closeLogModal()">&times;</button>
+      </div>
+      <div class="log-terminal" id="modal-log-terminal">Loading logs...</div>
+    </div>
+  </div>
+
+  <footer>
+    BOC Data Lakehouse Prototype — High Performance Architecture & Resource Governor (Docker RAM Cap: 7.45 GB)
+  </footer>
+
+  <script>
+    const TIERS = [
+      { id: "ingestion", title: "1. Data Ingestion Plane", icon: "📥", desc: "Synthetic multi-source streaming & micro-batch generator" },
+      { id: "processing", title: "2. Compute & Medallion Pipeline", icon: "⚡", desc: "Apache Spark Master/Worker cluster executing Bronze, Silver & Gold jobs" },
+      { id: "storage", title: "3. Object Storage & Metastore", icon: "🗄️", desc: "MinIO S3 Delta lake storage with Hive Metastore schema registry" },
+      { id: "query", title: "4. Query & Serving Layer", icon: "🔍", desc: "Trino distributed SQL engine and PostgreSQL gold analytical marts" },
+      { id: "analytics", title: "5. Analytics & Visualization", icon: "📊", desc: "Apache Superset business intelligence & executive dashboards" },
+      { id: "governance", title: "6. Governance, Security & Lineage", icon: "🛡️", desc: "Keycloak IAM, Apache Ranger RBAC/ABAC, Apache Atlas lineage & Solr" }
+    ];
+
+    let currentLogContainer = null;
+    let logPollTimer = null;
+
+    async function fetchStatus() {
+      try {
+        const resp = await fetch("/api/status");
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        const data = await resp.json();
+        updateDashboard(data);
+        document.getElementById("live-indicator").className = "live-status";
+        document.getElementById("live-text").textContent = "LIVE STREAMING";
+      } catch (err) {
+        document.getElementById("live-indicator").className = "live-status";
+        document.getElementById("live-indicator").style.color = "var(--danger)";
+        document.getElementById("live-indicator").style.borderColor = "var(--danger)";
+        document.getElementById("live-text").textContent = "OFFLINE / RECONNECTING";
+      }
+    }
+
+    function updateDashboard(data) {
+      document.getElementById("last-updated").textContent = new Date().toLocaleTimeString();
+
+      // RAM Gauge
+      const ramUsedGB = (data.total_mem_used_bytes / (1024**3)).toFixed(2);
+      const ramLimitGB = data.docker_ram_limit_gb || 7.45;
+      const ramPerc = data.cluster_mem_perc || ((data.total_mem_used_bytes / data.docker_ram_limit_bytes) * 100).toFixed(1);
+      const headroomGB = (ramLimitGB - ramUsedGB).toFixed(2);
+
+      document.getElementById("ram-used").textContent = `${ramUsedGB} GB`;
+      document.getElementById("ram-headroom").textContent = `Headroom: ${headroomGB} GB free (${(100 - ramPerc).toFixed(1)}% margin)`;
+
+      const ramBar = document.getElementById("ram-bar");
+      ramBar.style.width = `${Math.min(ramPerc, 100)}%`;
+      if (ramPerc > 85) {
+        ramBar.style.background = "var(--danger)";
+      } else if (ramPerc > 70) {
+        ramBar.style.background = "var(--warning)";
+      } else {
+        ramBar.style.background = "linear-gradient(90deg, #10b981, #3b82f6)";
+      }
+
+      // Container counts
+      const sum = data.summary || {};
+      document.getElementById("container-counts").textContent = `${sum.running || 0} / ${sum.total || 0}`;
+      document.getElementById("container-health-breakdown").textContent = `${sum.healthy || 0} healthy, ${sum.unhealthy || 0} unhealthy, ${sum.error || 0} errors`;
+
+      // Overall health
+      const healthVal = document.getElementById("stack-health-val");
+      const healthSub = document.getElementById("stack-health-sub");
+      if (sum.error > 0 || sum.unhealthy > 0) {
+        healthVal.textContent = "ATTENTION REQUIRED";
+        healthVal.style.color = "var(--danger)";
+        healthSub.textContent = `${sum.error} error / ${sum.unhealthy} unhealthy service`;
+      } else if (sum.running > 0) {
+        healthVal.textContent = "OPTIMIZED & STABLE";
+        healthVal.style.color = "var(--success)";
+        healthSub.textContent = "All running services healthy";
+      } else {
+        healthVal.textContent = "STOPPED";
+        healthVal.style.color = "var(--stopped)";
+        healthSub.textContent = "Lakehouse services not started";
+      }
+
+      // Simulator throughput
+      if (data.simulator && data.simulator.totals) {
+        document.getElementById("sim-eps").textContent = `${data.simulator.eps || 0} EPS`;
+        document.getElementById("sim-events").textContent = `${(data.simulator.totals.events || 0).toLocaleString()} events emitted`;
+      } else {
+        document.getElementById("sim-eps").textContent = "IDLE / STANDBY";
+        document.getElementById("sim-events").textContent = "Simulator stopped or awaiting batch";
+      }
+
+      renderArchitecture(data.containers || []);
+      renderTable(data.containers || []);
+    }
+
+    function renderArchitecture(containers) {
+      const containerMap = {};
+      containers.forEach(c => {
+        containerMap[c.name] = c;
+      });
+
+      const root = document.getElementById("arch-tiers-container");
+      root.innerHTML = "";
+
+      TIERS.forEach(tier => {
+        const tierContainers = containers.filter(c => c.tier === tier.id);
+        if (tierContainers.length === 0) return;
+
+        const tierEl = document.createElement("div");
+        tierEl.className = "arch-tier";
+
+        tierEl.innerHTML = `
+          <div class="tier-title">
+            <span>${tier.icon}</span>
+            <span>${tier.title}</span>
+            <span style="font-size: 11px; font-weight: 400; color: var(--text-dim); margin-left: 8px;">— ${tier.desc}</span>
+          </div>
+          <div class="tier-cards" id="tier-cards-${tier.id}"></div>
+        `;
+        root.appendChild(tierEl);
+
+        const cardContainer = tierEl.querySelector(`#tier-cards-${tier.id}`);
+
+        tierContainers.forEach(c => {
+          let badgeClass = "badge-stopped";
+          let badgeText = c.state.toUpperCase();
+
+          if (c.state === "running") {
+            if (c.health === "healthy") {
+              badgeClass = "badge-healthy";
+              badgeText = "HEALTHY";
+            } else if (c.health === "starting") {
+              badgeClass = "badge-starting";
+              badgeText = "STARTING";
+            } else if (c.health === "unhealthy") {
+              badgeClass = "badge-unhealthy";
+              badgeText = "UNHEALTHY";
+            } else {
+              badgeClass = "badge-healthy";
+              badgeText = "RUNNING";
+            }
+          } else if (c.exit_code !== 0) {
+            badgeClass = "badge-error";
+            badgeText = `EXIT (${c.exit_code})`;
+          }
+
+          const card = document.createElement("div");
+          card.className = "service-card";
+          card.innerHTML = `
+            <div class="card-top">
+              <div class="service-meta">
+                <div class="service-name">${c.title}</div>
+                <div class="service-sub">${c.name}</div>
+              </div>
+              <div class="status-badge ${badgeClass}">
+                <span class="pulse-dot" style="width: 5px; height: 5px;"></span>
+                ${badgeText}
+              </div>
+            </div>
+
+            <div class="card-stats">
+              <div class="stat-item">
+                CPU USAGE
+                <span>${c.cpu_perc || '0.0'}%</span>
+              </div>
+              <div class="stat-item">
+                RAM USAGE / CAP
+                <span>${c.mem_used_mb || 0}M / ${c.mem_limit_mb || 0}M</span>
+              </div>
+            </div>
+
+            <div class="card-actions">
+              ${c.url ? `<a href="${c.url}" target="_blank" class="btn btn-primary">Open UI ↗</a>` : `<button class="btn btn-secondary btn-disabled">Backend Svc</button>`}
+              <button class="btn btn-secondary" onclick="openLogModal('${c.name}')">Logs</button>
+            </div>
+          `;
+          cardContainer.appendChild(card);
+        });
+      });
+    }
+
+    function renderTable(containers) {
+      const tbody = document.getElementById("container-table-body");
+      tbody.innerHTML = "";
+
+      containers.forEach(c => {
+        let badgeClass = "badge-stopped";
+        let badgeText = c.state.toUpperCase();
+
+        if (c.state === "running") {
+          if (c.health === "healthy") badgeClass = "badge-healthy", badgeText = "HEALTHY";
+          else if (c.health === "starting") badgeClass = "badge-starting", badgeText = "STARTING";
+          else if (c.health === "unhealthy") badgeClass = "badge-unhealthy", badgeText = "UNHEALTHY";
+          else badgeClass = "badge-healthy", badgeText = "RUNNING";
+        } else if (c.exit_code !== 0) {
+          badgeClass = "badge-error", badgeText = `EXIT (${c.exit_code})`;
+        }
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td style="font-weight: 700;">${c.title}</td>
+          <td class="font-mono" style="font-size: 11px; color: var(--text-muted);">${c.name}</td>
+          <td><span style="font-size: 10px; text-transform: uppercase; padding: 2px 6px; background: #1e293b; border-radius: 4px;">${c.tier}</span></td>
+          <td><span class="status-badge ${badgeClass}">${badgeText}</span></td>
+          <td class="font-mono">${c.cpu_perc || '0.0'}%</td>
+          <td class="font-mono" style="font-weight: 600;">${c.mem_used_mb || 0} MB</td>
+          <td class="font-mono" style="color: var(--text-dim);">${c.mem_limit_mb || 0} MB</td>
+          <td class="font-mono">${c.mem_perc || '0.0'}%</td>
+          <td class="font-mono" style="font-size: 11px; color: var(--text-muted);">${c.net_io || '0B / 0B'}</td>
+          <td class="font-mono" style="color: var(--primary); font-weight: 600;">${c.port ? c.port : '—'}</td>
+          <td>
+            <div style="display: flex; gap: 6px;">
+              ${c.url ? `<a href="${c.url}" target="_blank" class="btn btn-primary" style="padding: 3px 8px; font-size: 10px;">Launch</a>` : ''}
+              <button class="btn btn-secondary" style="padding: 3px 8px; font-size: 10px;" onclick="openLogModal('${c.name}')">Logs</button>
+            </div>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function openLogModal(containerName) {
+      currentLogContainer = containerName;
+      document.getElementById("modal-container-name").textContent = `Logs: ${containerName}`;
+      document.getElementById("modal-log-terminal").textContent = "Fetching container logs...";
+      document.getElementById("log-modal").style.display = "flex";
+
+      await fetchLogs();
+      if (logPollTimer) clearInterval(logPollTimer);
+      logPollTimer = setInterval(fetchLogs, 3000);
+    }
+
+    async function fetchLogs() {
+      if (!currentLogContainer) return;
+      try {
+        const resp = await fetch(`/api/logs/${encodeURIComponent(currentLogContainer)}`);
+        const data = await resp.json();
+        const term = document.getElementById("modal-log-terminal");
+        if (!data.logs) {
+          term.textContent = "No log output available.";
+          return;
+        }
+
+        // Colorize lines
+        const lines = data.logs.split("\n");
+        const formatted = lines.map(line => {
+          if (line.includes("ERROR") || line.includes("Exception") || line.includes("FATAL") || line.includes("Failed")) {
+            return `<span class="log-err">${escapeHtml(line)}</span>`;
+          } else if (line.includes("WARN")) {
+            return `<span class="log-warn">${escapeHtml(line)}</span>`;
+          }
+          return escapeHtml(line);
+        }).join("<br/>");
+
+        term.innerHTML = formatted;
+        term.scrollTop = term.scrollHeight;
+      } catch (err) {
+        document.getElementById("modal-log-terminal").textContent = "Failed to load logs: " + err.message;
+      }
+    }
+
+    function escapeHtml(text) {
+      return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function closeLogModal() {
+      document.getElementById("log-modal").style.display = "none";
+      currentLogContainer = null;
+      if (logPollTimer) clearInterval(logPollTimer);
+    }
+
+    // Auto-poll
+    fetchStatus();
+    setInterval(fetchStatus, 2000);
+  </script>
+</body>
+</html>

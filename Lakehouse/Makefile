@@ -1,5 +1,5 @@
 # BOC Data Lakehouse - Makefile
-.PHONY: up down status logs reset seed clean-landing help full-up full-down full-status full-reset \
+.PHONY: up down status logs reset seed clean-landing dashboard help full-up full-down full-status full-reset \
        governance-up governance-down governance-status governance-logs \
        keycloak-logs ranger-logs atlas-logs \
        init-keycloak init-ranger init-atlas \
@@ -62,6 +62,10 @@ reset:
 
 clean-landing:
 	find volumes/landing -type f -delete 2>/dev/null || true
+
+dashboard:
+	@echo "Starting Central Lakehouse Architecture & Health Dashboard at http://localhost:8095"
+	python dashboard/server.py
 
 # ========================================================================
 # GOVERNANCE & SECURITY STACK

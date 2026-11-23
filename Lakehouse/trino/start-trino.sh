@@ -41,9 +41,9 @@ http-server.authentication.oauth2.principal-field=preferred_username
 internal-communication.shared-secret=$shared_secret
 internal-communication.https.required=true
 discovery.uri=https://127.0.0.1:8443
-query.max-memory=1GB
-query.max-memory-per-node=512MB
-memory.heap-headroom-per-node=256MB
+query.max-memory=256MB
+query.max-memory-per-node=160MB
+memory.heap-headroom-per-node=80MB
 EOF
 
 exec /usr/lib/trino/bin/run-trino

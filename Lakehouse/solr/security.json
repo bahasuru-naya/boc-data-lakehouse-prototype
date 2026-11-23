@@ -1,7 +1,7 @@
 {
   "authentication": {
     "class": "solr.BasicAuthPlugin",
-    "blockUnknown": true,
+    "blockUnknown": false,
     "forwardCredentials": false,
     "credentials": {
       "solr": "IV0EHq1OnNrj6gvRC4vFwClZI1mRtVz7RJy1cN8jVJ0= ZBfGgLx6Qd9LqV3XJy9sY3Q1JmR8KvN7cCkX5pZ1lM4="

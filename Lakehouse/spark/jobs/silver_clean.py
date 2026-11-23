@@ -10,6 +10,7 @@ import sys
 import uuid
 import datetime
 import logging
+from typing import Optional
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,10 +35,12 @@ from pyspark.sql.types import (
 # Configuration
 # ---------------------------------------------------------------------------
 SPARK_MASTER     = os.environ.get("SPARK_MASTER",        "spark://spark-master:7077")
-SPARK_DRIVER_MEM = os.environ.get("SPARK_DRIVER_MEMORY", "512m")
-SPARK_EXEC_MEM   = os.environ.get("SPARK_EXECUTOR_MEMORY","1536m")
+SPARK_DRIVER_MEM = os.environ.get("SPARK_DRIVER_MEMORY", "384m")
+SPARK_EXEC_MEM   = os.environ.get("SPARK_EXECUTOR_MEMORY","384m")
+SPARK_EXEC_OVERHEAD = os.environ.get("SPARK_EXECUTOR_MEMORY_OVERHEAD", "128m")
 
 MINIO_ENDPOINT   = os.environ.get("MINIO_ENDPOINT",      "http://minio:9000")
+MINIO_BUCKET     = os.environ.get("MINIO_BUCKET",       "boclakehouse")
 MINIO_ACCESS_KEY = os.environ.get("MINIO_ROOT_USER",     "minioadmin")
 MINIO_SECRET_KEY = os.environ.get("MINIO_ROOT_PASSWORD",  "MinioLake2026!")
 
@@ -51,6 +54,20 @@ PG_USER          = os.environ.get("POSTGRES_USER",       "boc_user")
 PG_PASS          = os.environ.get("POSTGRES_PASSWORD",   "BocLake2026!")
 
 PII_SALT         = os.environ.get("PII_MASK_KEY",        "BOCPIIMaskKey2026Secret")
+PII_FIELDS = (
+    "customer_id",
+    "account_no",
+    "from_account",
+    "to_account",
+    "beneficiary_account",
+    "customer_account",
+    "card_token",
+    "nic",
+    "mobile",
+    "phone",
+    "email",
+    "name",
+)
 
 
 def get_spark() -> SparkSession:
@@ -59,7 +76,10 @@ def get_spark() -> SparkSession:
         .appName("BOC_Silver_Clean")
         .master(SPARK_MASTER)
         .config("spark.driver.memory", SPARK_DRIVER_MEM)
+        .config("spark.sql.warehouse.dir", f"s3a://{MINIO_BUCKET}/warehouse")
         .config("spark.executor.memory", SPARK_EXEC_MEM)
+        .config("spark.executor.memoryOverhead", SPARK_EXEC_OVERHEAD)
+        .config("spark.executor.cores", "1")
         .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
         .config("spark.hadoop.fs.s3a.endpoint", MINIO_ENDPOINT)
@@ -68,8 +88,10 @@ def get_spark() -> SparkSession:
         .config("spark.hadoop.fs.s3a.path.style.access", "true")
         .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
-        .config("spark.sql.shuffle.partitions", "4")
-        .config("spark.default.parallelism", "4")
+        .config("spark.sql.shuffle.partitions", "2")
+        .config("spark.sql.sources.partitionOverwriteMode", "dynamic")
+        .config("spark.datasource.delta.dynamicPartitionOverwrite.enabled", "true")
+        .config("spark.default.parallelism", "2")
         .getOrCreate()
     )
 
@@ -83,7 +105,14 @@ def mask_column(col_expr, salt=PII_SALT):
     ).otherwise(None)
 
 
-def log_dq_violation(system: str, field: str, v_type: str, v_val: str, count: int, job_id: str):
+def log_dq_violation(
+    system: str,
+    field: Optional[str],
+    v_type: str,
+    v_val: Optional[str],
+    count: int,
+    job_id: str,
+):
     if not psycopg2:
         return
     try:
@@ -179,6 +208,7 @@ SCHEMAS = {
         StructField("session_id", StringType(), True),
         StructField("customer_id", StringType(), True),
         StructField("browser", StringType(), True),
+        StructField("result", StringType(), True),
         StructField("txn_ref", StringType(), True),
         StructField("amount", DoubleType(), True),
         StructField("status", StringType(), True),
@@ -207,6 +237,7 @@ SCHEMAS = {
         StructField("bureau_score", IntegerType(), True),
         StructField("decision", StringType(), True),
         StructField("outstanding", DoubleType(), True),
+        StructField("days_past_due", IntegerType(), True),
         StructField("dpd_bucket", StringType(), True),
         StructField("stage_ifrs9", IntegerType(), True),
     ]),
@@ -218,7 +249,11 @@ SCHEMAS = {
         StructField("rate", DoubleType(), True),
         StructField("deal_type", StringType(), True),
         StructField("buy", DoubleType(), True),
+        StructField("buy_tt", DoubleType(), True),
+        StructField("buy_notes", DoubleType(), True),
         StructField("sell", DoubleType(), True),
+        StructField("sell_tt", DoubleType(), True),
+        StructField("sell_notes", DoubleType(), True),
         StructField("mid", StringType(), True),
         StructField("source", StringType(), True),
     ]),
@@ -249,6 +284,135 @@ SCHEMAS = {
         StructField("language", StringType(), True),
         StructField("status", StringType(), True),
         StructField("account_count", IntegerType(), True),
+    ]),
+    "boc_connect": StructType([
+        StructField("agent_id", StringType(), True),
+        StructField("agent_kind", StringType(), True),
+        StructField("amount", DoubleType(), True),
+        StructField("auth_mode", StringType(), True),
+        StructField("cash_in", DoubleType(), True),
+        StructField("cash_out", DoubleType(), True),
+        StructField("commission", DoubleType(), True),
+        StructField("customer_account", StringType(), True),
+        StructField("dsd", StringType(), True),
+        StructField("status", StringType(), True),
+        StructField("txn_count", IntegerType(), True),
+        StructField("txn_id", StringType(), True),
+        StructField("txn_type", StringType(), True),
+    ]),
+    "cflex_corporate": StructType([
+        StructField("amount", DoubleType(), True),
+        StructField("approval_level", IntegerType(), True),
+        StructField("approver", StringType(), True),
+        StructField("beneficiary_account", StringType(), True),
+        StructField("beneficiary_bank", StringType(), True),
+        StructField("corp_id", StringType(), True),
+        StructField("corporate", StringType(), True),
+        StructField("decision", StringType(), True),
+        StructField("endpoint", StringType(), True),
+        StructField("erp", StringType(), True),
+        StructField("file_id", StringType(), True),
+        StructField("initiated_by", StringType(), True),
+        StructField("line_no", IntegerType(), True),
+        StructField("lines", IntegerType(), True),
+        StructField("narration", StringType(), True),
+        StructField("payment_ref", StringType(), True),
+        StructField("payment_type", StringType(), True),
+        StructField("records_returned", IntegerType(), True),
+        StructField("status", StringType(), True),
+        StructField("total_amount", DoubleType(), True),
+    ]),
+    "contact_center": StructType([
+        StructField("agent_id", StringType(), True),
+        StructField("answered", IntegerType(), True),
+        StructField("avg_handle_sec", IntegerType(), True),
+        StructField("bot_resolved", BooleanType(), True),
+        StructField("call_id", StringType(), True),
+        StructField("category", StringType(), True),
+        StructField("channel", StringType(), True),
+        StructField("chat_id", StringType(), True),
+        StructField("customer_id", StringType(), True),
+        StructField("disposition", StringType(), True),
+        StructField("duration_sec", IntegerType(), True),
+        StructField("intent", StringType(), True),
+        StructField("interaction_id", StringType(), True),
+        StructField("language", StringType(), True),
+        StructField("offered", IntegerType(), True),
+        StructField("priority", StringType(), True),
+        StructField("queue", StringType(), True),
+        StructField("score", IntegerType(), True),
+        StructField("sla_pct", DoubleType(), True),
+        StructField("ticket_id", StringType(), True),
+        StructField("wait_sec", IntegerType(), True),
+    ]),
+    "digi_centre": StructType([
+        StructField("account_no", StringType(), True),
+        StructField("amount", DoubleType(), True),
+        StructField("centre", StringType(), True),
+        StructField("customer_id", StringType(), True),
+        StructField("event", StringType(), True),
+        StructField("kiosk_id", StringType(), True),
+        StructField("lines", IntegerType(), True),
+        StructField("paper_low", BooleanType(), True),
+        StructField("service", StringType(), True),
+        StructField("status", StringType(), True),
+        StructField("txn_count", IntegerType(), True),
+        StructField("uptime_pct", DoubleType(), True),
+        StructField("visitors_last_15m", IntegerType(), True),
+    ]),
+    "gl_finance": StructType([
+        StructField("amount", DoubleType(), True),
+        StructField("as_of_date", StringType(), True),
+        StructField("branch_code", StringType(), True),
+        StructField("closing_cr", DoubleType(), True),
+        StructField("closing_dr", DoubleType(), True),
+        StructField("cost_centre", StringType(), True),
+        StructField("cr_gl", StringType(), True),
+        StructField("dr_gl", StringType(), True),
+        StructField("gl_code", StringType(), True),
+        StructField("journal_id", StringType(), True),
+        StructField("narration", StringType(), True),
+        StructField("posting_date", StringType(), True),
+    ]),
+    "infra_logs": StructType([
+        StructField("action", StringType(), True),
+        StructField("cpu_avg", DoubleType(), True),
+        StructField("cpu_max", DoubleType(), True),
+        StructField("cpu_pct", DoubleType(), True),
+        StructField("disk_used_pct", DoubleType(), True),
+        StructField("duration_ms", IntegerType(), True),
+        StructField("host", StringType(), True),
+        StructField("hour", StringType(), True),
+        StructField("level", StringType(), True),
+        StructField("mem_pct", DoubleType(), True),
+        StructField("message", StringType(), True),
+        StructField("p95_latency_ms", IntegerType(), True),
+        StructField("rows_examined", IntegerType(), True),
+        StructField("sensor", StringType(), True),
+        StructField("service", StringType(), True),
+        StructField("severity", StringType(), True),
+        StructField("signature", StringType(), True),
+        StructField("src_zone", StringType(), True),
+        StructField("table", StringType(), True),
+        StructField("tps", IntegerType(), True),
+        StructField("trace_id", StringType(), True),
+    ]),
+    "ipg": StructType([
+        StructField("amount", DoubleType(), True),
+        StructField("auth_code", StringType(), True),
+        StructField("currency", StringType(), True),
+        StructField("gross", DoubleType(), True),
+        StructField("latency_ms", IntegerType(), True),
+        StructField("mdr_amount", DoubleType(), True),
+        StructField("mdr_pct", DoubleType(), True),
+        StructField("merchant", StringType(), True),
+        StructField("method", StringType(), True),
+        StructField("mid", StringType(), True),
+        StructField("net", DoubleType(), True),
+        StructField("order_id", StringType(), True),
+        StructField("reason", StringType(), True),
+        StructField("settle_date", StringType(), True),
+        StructField("txn_count", IntegerType(), True),
     ]),
 }
 
@@ -302,17 +466,21 @@ def main():
             parsed_df = parsed_df.drop("parsed")
 
             # Apply PII Masking via native Spark SQL expressions
-            cols = parsed_df.columns
-            if "p_customer_id" in cols:
-                parsed_df = parsed_df.withColumn("masked_customer_id", mask_column(F.col("p_customer_id")))
-            if "p_card_token" in cols:
-                parsed_df = parsed_df.withColumn("masked_card_token", mask_column(F.col("p_card_token")))
-            if "p_nic" in cols:
-                parsed_df = parsed_df.withColumn("p_nic", mask_column(F.col("p_nic")))
-            if "p_mobile" in cols:
-                parsed_df = parsed_df.withColumn("p_mobile", mask_column(F.col("p_mobile")))
-            if "p_name" in cols:
-                parsed_df = parsed_df.withColumn("p_name", mask_column(F.col("p_name")))
+            cols = set(parsed_df.columns)
+            for field in PII_FIELDS:
+                source_column = f"p_{field}"
+                if source_column not in cols:
+                    continue
+                masked_column = (
+                    "masked_customer_id"
+                    if field == "customer_id"
+                    else f"masked_{field}"
+                )
+                parsed_df = parsed_df.withColumn(
+                    masked_column,
+                    mask_column(F.col(source_column)),
+                ).drop(source_column)
+            parsed_df = parsed_df.drop("payload")
 
             # Add Lineage
             final_sys_df = (
@@ -322,13 +490,22 @@ def main():
                 .withColumn("_lineage_processed_at", F.current_timestamp())
             )
 
-            cnt = final_sys_df.count()
+            dq_counts = final_sys_df.groupBy("_dq_flag").count().collect()
+            cnt = sum(row["count"] for row in dq_counts)
+            for row in dq_counts:
+                violation_type = row["_dq_flag"]
+                if violation_type != "OK":
+                    log_dq_violation(
+                        sys_id, None, violation_type, None, row["count"], job_id
+                    )
+
             if cnt > 0:
                 log.info("Writing %d silver records for system %s", cnt, sys_id)
                 (
                     final_sys_df.write
                     .format("delta")
-                    .mode("append")
+                    .mode("overwrite")
+                    .option("replaceWhere", f"source_system = '{sys_id}'")
                     .option("mergeSchema", "true")
                     .partitionBy("source_system", "dt")
                     .save(SILVER_PATH)

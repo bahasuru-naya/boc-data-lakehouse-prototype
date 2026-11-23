@@ -243,6 +243,70 @@ with app.app_context():
         order_col="total_lkr", order_desc=True,
     ))
 
+    def make_visual_slice(name, table_name, viz_type, metric_col, groupby=None,
+                          time_col=None, time_grain_sqla="P1D"):
+        t = tables.get(table_name)
+        if not t:
+            print(f"  SKIP {name} — dataset {table_name} not found")
+            return None
+        columns = {c.column_name: c for c in t.columns}
+        if metric_col not in columns or any(c not in columns for c in (groupby or [])):
+            print(f"  SKIP {name} — required columns not found")
+            return None
+        metric = {
+            "expressionType": "SIMPLE",
+            "column": {"column_name": metric_col, "type": columns[metric_col].type},
+            "aggregate": "SUM",
+            "label": f"SUM({metric_col})",
+        }
+        params = {
+            "viz_type": viz_type,
+            "datasource": f"{t.id}__table",
+            "metrics": [metric],
+            "groupby": groupby or [],
+            "show_legend": True,
+            "row_limit": 100,
+            "color_scheme": "supersetColors",
+        }
+        if time_col and time_col in columns:
+            params.update({
+                "x_axis": time_col,
+                "time_column": time_col,
+                "time_grain_sqla": time_grain_sqla,
+                "time_range": "No filter",
+                "x_axis_time_format": "smart_date",
+            })
+        chart = Slice(
+            slice_name=name,
+            viz_type=viz_type,
+            datasource_type="table",
+            datasource_id=t.id,
+            params=json.dumps(params),
+            owners=[admin],
+        )
+        db.session.add(chart)
+        return chart
+
+    # Additional visuals complement the detailed table charts.
+    slices.extend([
+        make_visual_slice("Transaction Volume Trend", "txn_volume_hourly",
+                          "echarts_timeseries_line", "txn_count", ["channel"], "dt"),
+        make_visual_slice("Transaction Amount by Channel", "txn_volume_hourly",
+                          "echarts_timeseries_bar", "total_amount", ["channel"], "dt"),
+        make_visual_slice("Customer Accounts by Segment", "customer_360",
+                          "pie", "account_count", ["segment"]),
+        make_visual_slice("Fraud Alerts by Severity", "fraud_alert_dashboard",
+                          "pie", "alert_count", ["severity"]),
+        make_visual_slice("Card Approval Rate Trend", "card_auth_summary",
+                          "echarts_timeseries_line", "approval_rate", ["network"], "dt"),
+        make_visual_slice("Daily Digital Sessions", "channel_usage_daily",
+                          "echarts_timeseries_bar", "sessions", ["source_system"], "dt"),
+        make_visual_slice("Loan Exposure by Product", "lending_portfolio",
+                          "dist_bar", "total_outstanding", ["product"]),
+        make_visual_slice("Remittances by Country", "remittance_inflows",
+                          "pie", "total_lkr", ["sender_country"]),
+    ])
+
     slices = [s for s in slices if s is not None]
     if not slices:
         raise RuntimeError("No Gold datasets were imported; refusing to publish an empty dashboard")

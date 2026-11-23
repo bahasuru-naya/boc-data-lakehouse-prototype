@@ -21,6 +21,7 @@ TRINO_CATALOG = os.getenv("TRINO_CATALOG", "hive")
 TRINO_SCHEMA = os.getenv("TRINO_SCHEMA", "bronze")
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "trino_query_events")
+KAFKA_OUTPUT_TOPIC = os.getenv("KAFKA_OUTPUT_TOPIC", "ATLAS_LINEAGE")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -153,7 +154,7 @@ class AtlasTrinoHook:
         self.send_to_atlas(process)
 
         # Also send to Kafka for downstream processing
-        self.send_to_kafka(KAFKA_TOPIC, query_id, {
+        self.send_to_kafka(KAFKA_OUTPUT_TOPIC, query_id, {
             "queryId": query_id,
             "user": user,
             "inputTables": input_tables,

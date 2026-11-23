@@ -1,6 +1,8 @@
 -- 02_gold_schema.sql
 -- Create gold schema and tables for fast analytics and Superset dashboards
 
+\c boc_lakehouse;
+
 CREATE SCHEMA IF NOT EXISTS gold;
 
 -- 1. Hourly transaction volume across channels

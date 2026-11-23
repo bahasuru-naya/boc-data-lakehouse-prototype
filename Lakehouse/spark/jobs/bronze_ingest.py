@@ -31,10 +31,12 @@ from pyspark.sql.types import StructType, StructField, StringType, BooleanType, 
 # Configuration (all from env, with sensible defaults matching .env)
 # ---------------------------------------------------------------------------
 SPARK_MASTER        = os.environ.get("SPARK_MASTER",        "spark://spark-master:7077")
-SPARK_DRIVER_MEM    = os.environ.get("SPARK_DRIVER_MEMORY", "512m")
-SPARK_EXEC_MEM      = os.environ.get("SPARK_EXECUTOR_MEMORY","1024m")
+SPARK_DRIVER_MEM    = os.environ.get("SPARK_DRIVER_MEMORY", "384m")
+SPARK_EXEC_MEM      = os.environ.get("SPARK_EXECUTOR_MEMORY","384m")
+SPARK_EXEC_OVERHEAD = os.environ.get("SPARK_EXECUTOR_MEMORY_OVERHEAD", "128m")
 
 MINIO_ENDPOINT      = os.environ.get("MINIO_ENDPOINT",      "http://minio:9000")
+MINIO_BUCKET        = os.environ.get("MINIO_BUCKET",        "boclakehouse")
 MINIO_ACCESS_KEY    = os.environ.get("MINIO_ROOT_USER",     "minioadmin")
 MINIO_SECRET_KEY    = os.environ.get("MINIO_ROOT_PASSWORD",  "MinioLake2026!")
 BRONZE_PATH         = os.environ.get("BRONZE_PATH",         "s3a://boclakehouse/bronze/")
@@ -48,6 +50,7 @@ PG_PASS             = os.environ.get("POSTGRES_PASSWORD",   "BocLake2026!")
 LANDING_DIR         = os.environ.get("LANDING_DIR",         "/data/landing")
 WATERMARK_FILE      = os.environ.get("BRONZE_WATERMARK",    "/tmp/bronze_watermark.json")
 MAX_FILES_PER_RUN   = int(os.environ.get("BRONZE_MAX_FILES_PER_RUN", "200"))
+WRITE_PARTITIONS     = max(1, int(os.environ.get("SPARK_WRITE_PARTITIONS", "4")))
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +64,10 @@ def get_spark() -> SparkSession:
         .appName("BOC_Bronze_Ingest")
         .master(SPARK_MASTER)
         .config("spark.driver.memory", SPARK_DRIVER_MEM)
+        .config("spark.sql.warehouse.dir", f"s3a://{MINIO_BUCKET}/warehouse")
         .config("spark.executor.memory", SPARK_EXEC_MEM)
+        .config("spark.executor.memoryOverhead", SPARK_EXEC_OVERHEAD)
+        .config("spark.executor.cores", "1")
         # Delta extensions
         .config("spark.sql.extensions",
                 "io.delta.sql.DeltaSparkSessionExtension")
@@ -82,7 +88,7 @@ def get_spark() -> SparkSession:
         # Shuffle / serialization
         .config("spark.serializer",
                 "org.apache.spark.serializer.KryoSerializer")
-        .config("spark.sql.shuffle.partitions", "8")
+        .config("spark.sql.shuffle.partitions", "2")
     )
     return builder.getOrCreate()
 
@@ -180,11 +186,12 @@ def ingest(spark: SparkSession, file_paths: list) -> int:
     Read new NDJSON files, parse, and write to Bronze Delta.
     Returns the number of rows written.
     """
-    # Read all files as raw text, keeping the input file name
+    # Read all files as raw text, ignoring blank lines and keeping the input file name
     df_raw = (
         spark.read
         .option("wholetext", "false")
         .text(file_paths)
+        .filter(F.length(F.trim(F.col("value"))) > 0)
         .withColumn("_ingest_file", F.input_file_name())
         .withColumn("_ingest_ts",   F.current_timestamp())
     )
@@ -204,22 +211,33 @@ def ingest(spark: SparkSession, file_paths: list) -> int:
         F.col("_ingest_ts"),
     )
 
-    # Drop lines that failed to parse (no event_id and no source_system)
+    invalid_row = (
+        df_parsed
+        .filter(F.col("event_id").isNull() & F.col("source_system").isNull())
+        .select("_ingest_file")
+        .limit(1)
+        .first()
+    )
+    if invalid_row:
+        raise ValueError(
+            "Malformed NDJSON record found in "
+            f"{invalid_row['_ingest_file']}; the file was not checkpointed"
+        )
+
     df_valid = df_parsed.filter(
         F.col("event_id").isNotNull() | F.col("source_system").isNotNull()
     )
 
     # Derive partition column `dt` from event_time (format: 2026-11-16T14:30:00...)
+    event_date = F.regexp_extract(F.col("event_time"), r"^(\d{4}-\d{2}-\d{2})", 1)
     df_final = df_valid.withColumn(
         "dt",
-        F.coalesce(
-            F.regexp_extract(F.col("event_time"), r"^(\d{4}-\d{2}-\d{2})", 1),
-            F.date_format(F.current_timestamp(), "yyyy-MM-dd"),
-        )
+        F.when(F.length(event_date) > 0, event_date)
+         .otherwise(F.date_format(F.current_timestamp(), "yyyy-MM-dd"))
     )
 
-    # Repartition by source_system + dt to keep file count manageable
-    df_final = df_final.repartition(F.col("source_system"), F.col("dt"))
+    # Bound shuffle parallelism to the local worker's available cores.
+    df_final = df_final.repartition(WRITE_PARTITIONS, F.col("source_system"), F.col("dt"))
 
     (
         df_final.write
@@ -231,17 +249,23 @@ def ingest(spark: SparkSession, file_paths: list) -> int:
     )
     from delta.tables import DeltaTable
 
-    metrics_row = (
-        DeltaTable.forPath(spark, BRONZE_PATH)
-        .history(1)
-        .select("operationMetrics")
-        .first()
-    )
-    operation_metrics = metrics_row["operationMetrics"] if metrics_row else None
-    written_rows = operation_metrics.get("numOutputRows") if operation_metrics else None
+    written_rows = None
+    try:
+        metrics_row = (
+            DeltaTable.forPath(spark, BRONZE_PATH)
+            .history(1)
+            .select("operationMetrics")
+            .first()
+        )
+        operation_metrics = metrics_row["operationMetrics"] if metrics_row else None
+        written_rows = operation_metrics.get("numOutputRows") if operation_metrics else None
+    except Exception as e:
+        log.warning("Could not retrieve Delta operationMetrics: %s", e)
+
     if written_rows is None:
-        raise RuntimeError("Delta write completed without a numOutputRows operation metric")
-    row_count = int(written_rows)
+        row_count = df_final.count()
+    else:
+        row_count = int(written_rows)
     log.info("Wrote %d rows to Bronze Delta at %s", row_count, BRONZE_PATH)
     return row_count
 

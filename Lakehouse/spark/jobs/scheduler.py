@@ -17,6 +17,7 @@ import signal
 import subprocess
 import threading
 import logging
+import tempfile
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.triggers.cron import CronTrigger
@@ -31,44 +32,61 @@ JOBS_DIR = os.path.dirname(os.path.abspath(__file__))
 pipeline_lock = threading.Lock()
 
 
+def tail_lines(log_file, limit: int = 15, max_bytes: int = 65536) -> list:
+    log_file.flush()
+    log_file.seek(0, os.SEEK_END)
+    end = log_file.tell()
+    log_file.seek(max(0, end - max_bytes))
+    return log_file.read().splitlines()[-limit:]
+
+
 def run_pipeline_step(script_name: str, timeout_sec: int = 600):
     script_path = os.path.join(JOBS_DIR, f"{script_name}.py")
     if not os.path.exists(script_path):
         log.error("Job script not found: %s", script_path)
         return
 
-    # Keep one Spark application active, but don't discard a due downstream job.
+    # One Spark application runs at a time. Skip overlapping ticks instead of
+    # queueing scheduler threads and keeping multiple jobs alive in memory.
     if not pipeline_lock.acquire(blocking=False):
-        log.info("Another Spark pipeline is active; waiting to run %s.", script_name)
-        pipeline_lock.acquire()
+        log.warning("Skipping %s: another Spark pipeline is still active.", script_name)
+        return False
 
     try:
         log.info(">>> Executing job: %s", script_name)
-        proc = subprocess.run(
-            [sys.executable, script_path],
-            timeout=timeout_sec,
-            capture_output=True,
-            text=True,
-        )
+        with tempfile.TemporaryFile(
+            mode="w+t", encoding="utf-8", errors="replace"
+        ) as stdout_file, tempfile.TemporaryFile(
+            mode="w+t", encoding="utf-8", errors="replace"
+        ) as stderr_file:
+            try:
+                proc = subprocess.run(
+                    [sys.executable, script_path],
+                    timeout=timeout_sec,
+                    stdout=stdout_file,
+                    stderr=stderr_file,
+                    text=True,
+                )
+            except subprocess.TimeoutExpired:
+                log.error("<<< Job %s timed out after %d seconds", script_name, timeout_sec)
+                for line in tail_lines(stderr_file, limit=15):
+                    log.error("  [%s:ERR] %s", script_name, line)
+                for line in tail_lines(stdout_file, limit=10):
+                    log.info("  [%s] %s", script_name, line)
+                return False
+            stdout = tail_lines(stdout_file, limit=10)
+            stderr = tail_lines(stderr_file, limit=15)
+
         if proc.returncode == 0:
             log.info("<<< Job %s succeeded", script_name)
-            if proc.stdout:
-                for line in proc.stdout.strip().split("\n")[-10:]:
-                    log.info("  [%s] %s", script_name, line)
+            for line in stdout:
+                log.info("  [%s] %s", script_name, line)
         else:
             log.error("<<< Job %s failed (code %d)", script_name, proc.returncode)
-            if proc.stderr:
-                for line in proc.stderr.strip().split("\n")[-15:]:
-                    log.error("  [%s:ERR] %s", script_name, line)
-    except subprocess.TimeoutExpired as exc:
-        log.error("<<< Job %s timed out after %d seconds", script_name, timeout_sec)
-        for label, output in (("OUT", exc.stdout), ("ERR", exc.stderr)):
-            if output:
-                if isinstance(output, bytes):
-                    output = output.decode("utf-8", errors="replace")
-                lines = [line.strip() for line in output.replace("\r", "\n").splitlines()]
-                for line in [line for line in lines if line][-15:]:
-                    log.error("  [%s:%s] %s", script_name, label, line)
+            for line in stderr:
+                log.error("  [%s:ERR] %s", script_name, line)
+            for line in stdout:
+                log.info("  [%s] %s", script_name, line)
     except (OSError, subprocess.SubprocessError) as exc:
         log.exception("<<< Job %s could not be launched: %s", script_name, exc)
     finally:
@@ -122,7 +140,7 @@ def main():
 
     def shutdown(sig, frame):
         log.info("Received signal %d, shutting down scheduler...", sig)
-        scheduler.shutdown(wait=False)
+        scheduler.shutdown(wait=True)
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, shutdown)

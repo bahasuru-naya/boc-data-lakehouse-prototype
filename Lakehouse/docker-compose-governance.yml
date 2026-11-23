@@ -1,5 +1,5 @@
 # BOC Data Lakehouse — Governance & Security Stack (Keycloak, Ranger, Atlas)
-# Memory-optimized for 16GB RAM systems
+# Memory-optimized for 8GB RAM systems (7.45GB Docker limit)
 # Run with: docker compose -f docker-compose.yml -f docker-compose-governance.yml up -d
 
 networks:
@@ -21,19 +21,26 @@ services:
       keycloak:
         condition: service_healthy
 
+  superset:
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    networks:
+      - boc-internal
+      - boc-governance
+
   # ════════════════════════════════════════════════════════════════════════
   # KEYCLOAK — Identity & Access Management (IAM/SSO)
   # ════════════════════════════════════════════════════════════════════════
   keycloak:
     image: quay.io/keycloak/keycloak:24.0
     container_name: boc-keycloak
-    mem_limit: 512m
-    memswap_limit: 512m
+    mem_limit: 576m
     cpus: "0.5"
     command: start-dev --import-realm
     environment:
       KC_DB: postgres
-      KC_DB_URL: jdbc:postgresql://postgres:5432/boc_lakehouse
+      KC_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
       KC_DB_USERNAME: ${POSTGRES_USER}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
       KC_DB_SCHEMA: keycloak
@@ -49,7 +56,7 @@ services:
       KC_SPI_THEME_CACHE_TEMPLATES: "true"
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-KeycloakBOC2026!}
-      JAVA_OPTS: "-Xms256m -Xmx384m -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/urandom"
+      JAVA_OPTS: "-Xms256m -Xmx512m -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/urandom"
     ports:
       - "127.0.0.1:8082:8080"
     volumes:
@@ -83,15 +90,14 @@ services:
   solr:
     image: solr:9.4-slim
     container_name: boc-solr
-    mem_limit: 768m
-    memswap_limit: 768m
+    mem_limit: 256m
     cpus: "0.5"
     command:
       - solr-precreate
       - ranger_audits
     environment:
-      SOLR_HEAP: "384m"
-      SOLR_JAVA_MEM: "-Xms128m -Xmx384m"
+      SOLR_HEAP: "160m"
+      SOLR_JAVA_MEM: "-Xms64m -Xmx160m"
     ports:
       - "127.0.0.1:8983:8983"
     volumes:
@@ -113,14 +119,13 @@ services:
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
     container_name: boc-zookeeper
-    mem_limit: 256m
-    memswap_limit: 256m
+    mem_limit: 96m
     cpus: "0.25"
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
       ZOOKEEPER_SYNC_LIMIT: 2
-      KAFKA_JVM_PERFORMANCE_OPTS: "-Xms128m -Xmx192m"
+      KAFKA_JVM_PERFORMANCE_OPTS: "-Xms32m -Xmx64m"
     ports:
       - "127.0.0.1:2181:2181"
     volumes:
@@ -142,8 +147,8 @@ services:
   kafka:
     image: confluentinc/cp-kafka:7.5.0
     container_name: boc-kafka
-    mem_limit: 512m
-    memswap_limit: 512m
+    hostname: kafka
+    mem_limit: 288m
     cpus: "0.5"
     depends_on:
       zookeeper:
@@ -151,16 +156,22 @@ services:
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_NUM_PARTITIONS: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_JVM_PERFORMANCE_OPTS: "-Xms256m -Xmx384m"
+      KAFKA_HEAP_OPTS: "-Xms96m -Xmx192m"
+      KAFKA_JVM_PERFORMANCE_OPTS: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20"
+      KAFKA_LOG_CLEANER_DEDUPE_BUFFER_SIZE: 2097152
+      KAFKA_LOG_CLEANER_ENABLE: "true"
       KAFKA_LOG_RETENTION_HOURS: 168
-      KAFKA_LOG_SEGMENT_BYTES: 1073741824
+      KAFKA_LOG_SEGMENT_BYTES: 134217728
       KAFKA_NUM_PARTITIONS: 1
     ports:
       - "127.0.0.1:9092:9092"
@@ -170,18 +181,17 @@ services:
       - boc-governance
     healthcheck:
       test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/9092"]
-      interval: 15s
+      interval: 10s
       timeout: 5s
-      retries: 20
-      start_period: 180s
+      retries: 10
+      start_period: 30s
     restart: unless-stopped
 
   kafka-ui:
     image: provectuslabs/kafka-ui:v0.7.2
     container_name: boc-kafka-ui
-    mem_limit: 512m
-    memswap_limit: 512m
-    cpus: "0.5"
+    mem_limit: 112m
+    cpus: "0.2"
     depends_on:
       kafka:
         condition: service_healthy
@@ -200,9 +210,14 @@ services:
 
   kafka-init:
     image: confluentinc/cp-kafka:7.5.0
+    mem_limit: 160m
+    cpus: "0.1"
     depends_on:
       kafka:
         condition: service_healthy
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms32m -Xmx64m"
+      KAFKA_JVM_PERFORMANCE_OPTS: "-server"
     entrypoint: ["/bin/bash", "-ec"]
     command:
       - |
@@ -220,10 +235,10 @@ services:
     image: apache/ranger:2.7.0
     platform: linux/amd64
     container_name: boc-ranger-admin
+    hostname: ranger
     user: "0:0"
-    mem_limit: 768m
-    memswap_limit: 768m
-    cpus: "1.0"
+    mem_limit: 384m
+    cpus: "0.75"
     command: ["ranger-admin"]
     environment:
       # Database
@@ -253,7 +268,7 @@ services:
       RANGER_SSO_CLIENT_SECRET: ${RANGER_SSO_CLIENT_SECRET:-ranger-secret-2026}
 
       # JAVA
-      JAVA_OPTS: "-Xms384m -Xmx512m -XX:MaxRAMPercentage=70.0"
+      JAVA_OPTS: "-Xms128m -Xmx256m -XX:MaxRAMPercentage=65.0"
 
       # Ranger specific
       RANGER_TAG_SYNC_ENABLED: "true"
@@ -265,10 +280,15 @@ services:
     volumes:
       - ranger_data:/opt/ranger/data
       - ./ranger/ranger-admin-install.properties:/opt/ranger/admin/install.properties
+      - ./ranger/ranger-admin-services.sh:/opt/ranger/admin/ews/ranger-admin-services.sh:ro
       - ./ranger/atlas-application.properties:/opt/ranger/atlas-application.properties:ro
     networks:
-      - boc-internal
-      - boc-governance
+      boc-internal:
+        aliases:
+          - ranger
+      boc-governance:
+        aliases:
+          - ranger
     depends_on:
       postgres:
         condition: service_healthy
@@ -288,9 +308,8 @@ services:
     image: apache/ranger:2.7.0
     platform: linux/amd64
     container_name: boc-ranger-usersync
-    mem_limit: 256m
-    memswap_limit: 256m
-    cpus: "0.25"
+    mem_limit: 80m
+    cpus: "0.2"
     command: ["ranger-usersync"]
     environment:
       DB_FLAVOR: POSTGRES
@@ -316,7 +335,7 @@ services:
       RANGER_SSO_CLIENT_ID: ranger-usersync
       RANGER_SSO_CLIENT_SECRET: ${RANGER_USERSYNC_SECRET:-usersync-secret-2026}
 
-      JAVA_OPTS: "-Xms128m -Xmx192m"
+      JAVA_OPTS: "-Xms32m -Xmx48m"
     volumes:
       - ranger_data:/opt/ranger/data
     networks:
@@ -333,10 +352,9 @@ services:
     image: sburn/apache-atlas:2.3.0
     platform: linux/amd64
     container_name: boc-atlas
-    mem_limit: 2048m
-    memswap_limit: 2048m
+    mem_limit: 640m
     cpus: "1.0"
-    command: ["/bin/bash", "-c", "/apache-atlas/bin/atlas_start.py; tail -fF /apache-atlas/logs/application.log"]
+    command: ["/bin/bash", "-c", "/apache-atlas/bin/atlas_start.py && tail -fF /apache-atlas/logs/application.log"]
     environment:
       # Database
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/atlas_db
@@ -356,11 +374,11 @@ services:
       ATLAS_NOTIFICATION_DELETE: "true"
 
       # Atlas Server
-      ATLAS_SERVER_HEAP: "-Xms512m -Xmx768m"
-      ATLAS_JAVA_OPTS: "-XX:MaxRAMPercentage=75.0"
+      ATLAS_SERVER_HEAP: "-Xms192m -Xmx384m"
+      ATLAS_JAVA_OPTS: "-XX:MaxRAMPercentage=60.0"
 
       # Authentication (Keycloak OIDC)
-      ATLAS_AUTHENTICATION_METHOD: OIDC
+      ATLAS_AUTHENTICATION_METHOD: simple
       ATLAS_OIDC_PROVIDER_URL: http://keycloak:8080/realms/boc
       ATLAS_OIDC_CLIENT_ID: atlas
       ATLAS_OIDC_CLIENT_SECRET: ${ATLAS_SSO_CLIENT_SECRET:-atlas-secret-2026}
@@ -380,9 +398,7 @@ services:
     ports:
       - "127.0.0.1:21000:21000"
     volumes:
-      - atlas_data:/opt/apache-atlas/data
-      - ./atlas/atlas-application.properties:/opt/apache-atlas/conf/atlas-application.properties:ro
-      - ./atlas/log4j.xml:/opt/apache-atlas/conf/log4j.xml:ro
+      - atlas_data:/apache-atlas/data
     networks:
       - boc-internal
       - boc-governance
@@ -404,7 +420,7 @@ services:
       interval: 30s
       timeout: 15s
       retries: 8
-      start_period: 120s
+      start_period: 300s
     restart: unless-stopped
 
   # ════════════════════════════════════════════════════════════════════════
@@ -414,8 +430,7 @@ services:
     build:
       context: ./atlas-trino-hook
     container_name: boc-atlas-trino-hook
-    mem_limit: 128m
-    memswap_limit: 128m
+    mem_limit: 80m
     cpus: "0.1"
     environment:
       ATLAS_SERVER_URL: http://atlas:21000
@@ -439,8 +454,7 @@ services:
     build:
       context: ./atlas-spark-hook
     container_name: boc-atlas-spark-hook
-    mem_limit: 128m
-    memswap_limit: 128m
+    mem_limit: 80m
     cpus: "0.1"
     environment:
       ATLAS_SERVER_URL: http://atlas:21000

@@ -104,6 +104,10 @@ def clamp_system(cfg):
 
 
 # ----------------------------------------------------------------------------- landing zone / sink
+class LandingCapacityError(Exception):
+    pass
+
+
 class Landing:
     def __init__(self, root):
         self.root = os.path.abspath(root)
@@ -149,10 +153,6 @@ class Landing:
             st["last"] = G.iso(t)
             st["last_file"] = os.path.relpath(path, root)
         return path
-
-class LandingCapacityError(Exception):
-    pass
-
 
     def summary(self):
         out = {}
