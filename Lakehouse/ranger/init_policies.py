@@ -25,17 +25,19 @@ class RangerPolicyManager:
         self.service_name = "boc_hadoop"
         self.service_id = None
 
-    def wait_for_ranger(self, max_retries=30):
+    def wait_for_ranger(self, max_retries=40):
         """Wait for Ranger to be ready"""
         for i in range(max_retries):
             try:
-                resp = self.session.get(f"{RANGER_URL}/service/xusers/secure/users", timeout=10)
+                resp = self.session.get(f"{RANGER_URL}/service/xusers/users?pageSize=1", timeout=10)
                 if resp.status_code == 200:
                     logger.info("Ranger is ready")
                     return True
-            except Exception as e:
+                if resp.status_code == 401:
+                    logger.warning("Ranger responded 401 Unauthorized (check RANGER_USER/RANGER_PASSWORD); retrying (%d/%d)", i + 1, max_retries)
+            except Exception:
                 logger.info(f"Waiting for Ranger... ({i+1}/{max_retries})")
-                time.sleep(5)
+            time.sleep(5)
         raise Exception("Ranger not ready after maximum retries")
 
     def create_service(self):
@@ -45,10 +47,10 @@ class RangerPolicyManager:
             "type": "hive",
             "description": "BOC Hadoop SQL Service",
             "configs": {
+                "username": "hive",
+                "password": "hive",
                 "jdbc.driverClassName": "org.apache.hive.jdbc.HiveDriver",
                 "jdbc.url": "jdbc:hive2://hive-metastore:9083/;transportMode=http;httpPath=cliservice",
-                "jdbc.user": "hive",
-                "jdbc.password": "hive",
                 "commonNameForCertificate": "",
                 "ranger.plugin.audit.filters": ""
             },
@@ -72,17 +74,37 @@ class RangerPolicyManager:
             raise Exception("Service creation failed")
 
     def create_policy(self, policy: Dict[str, Any]):
-        """Create or update a policy"""
+        """Create or update a policy, merging cleanly if a matching-resource policy exists"""
         policy["service"] = self.service_name
         policy["serviceType"] = "hive"
 
-        # Check if policy exists
-        resp = self.session.get(f"{RANGER_URL}/service/public/v2/api/policy", params={"serviceName": self.service_name, "policyName": policy["name"]})
-        existing_policies = resp.json() if resp.status_code == 200 else []
+        resp = self.session.get(f"{RANGER_URL}/service/public/v2/api/policy", params={"serviceName": self.service_name})
+        all_policies = resp.json() if resp.status_code == 200 and isinstance(resp.json(), list) else []
 
-        if existing_policies:
-            policy_id = existing_policies[0]["id"]
+        def resource_key(res):
+            return tuple(
+                (k, tuple(sorted(v.get("values", []))), bool(v.get("isExcludes", False)))
+                for k, v in sorted((res or {}).items())
+            )
+
+        existing = next((p for p in all_policies if p.get("name") == policy["name"]), None)
+        if existing is None:
+            target_rk = resource_key(policy.get("resources"))
+            existing = next(
+                (
+                    p for p in all_policies
+                    if p.get("policyType", 0) == policy.get("policyType", 0)
+                    and resource_key(p.get("resources")) == target_rk
+                ),
+                None,
+            )
+
+        if existing:
+            policy_id = existing["id"]
             policy["id"] = policy_id
+            # Preserve existing name if updating a built-in default policy
+            if existing.get("name") != policy["name"]:
+                policy["name"] = existing["name"]
             resp = self.session.put(f"{RANGER_URL}/service/public/v2/api/policy/{policy_id}", json=policy)
             action = "Updated"
         else:
@@ -95,47 +117,74 @@ class RangerPolicyManager:
             logger.error(f"Failed to {action.lower()} policy {policy['name']}: {resp.status_code} - {resp.text}")
 
     def build_policies(self) -> List[Dict[str, Any]]:
-        """Build policies from access matrix"""
+        """Build access and data-masking policies from access matrix"""
         policies = []
 
-        # Admin - full access
+        # All databases/tables/columns (*/*/*): admin, data_steward, auditor + hive/{OWNER}
         policies.append({
-            "name": "boc_admin_all_access",
+            "name": "all - database, table, column",
             "policyType": 0,
             "priority": 0,
             "isEnabled": True,
-            "description": "Admin full access to all databases/tables",
+            "description": "Global access for hive, owner, admin, data_steward, and auditor",
             "resources": {
-                "database": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "table": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "column": {"values": ["*"], "isExcludes": False, "isRecursive": True}
+                "database": {"values": ["*"], "isExcludes": False, "isRecursive": False},
+                "table": {"values": ["*"], "isExcludes": False, "isRecursive": False},
+                "column": {"values": ["*"], "isExcludes": False, "isRecursive": False}
             },
-            "policyItems": [{
-                "accesses": [
-                    {"type": "select", "isAllowed": True},
-                    {"type": "insert", "isAllowed": True},
-                    {"type": "update", "isAllowed": True},
-                    {"type": "delete", "isAllowed": True},
-                    {"type": "create", "isAllowed": True},
-                    {"type": "drop", "isAllowed": True},
-                    {"type": "alter", "isAllowed": True},
-                    {"type": "index", "isAllowed": True},
-                    {"type": "lock", "isAllowed": True},
-                    {"type": "all", "isAllowed": True}
-                ],
-                "users": ["admin"],
-                "groups": ["admin"],
-                "conditions": [],
-                "delegateAdmin": True
-            }],
+            "policyItems": [
+                {
+                    "accesses": [
+                        {"type": "select", "isAllowed": True},
+                        {"type": "update", "isAllowed": True},
+                        {"type": "create", "isAllowed": True},
+                        {"type": "drop", "isAllowed": True},
+                        {"type": "alter", "isAllowed": True},
+                        {"type": "index", "isAllowed": True},
+                        {"type": "lock", "isAllowed": True},
+                        {"type": "all", "isAllowed": True},
+                        {"type": "read", "isAllowed": True},
+                        {"type": "write", "isAllowed": True}
+                    ],
+                    "users": ["hive", "admin"],
+                    "groups": ["admin"],
+                    "conditions": [],
+                    "delegateAdmin": True
+                },
+                {
+                    "accesses": [{"type": "all", "isAllowed": True}],
+                    "users": ["{OWNER}"],
+                    "groups": [],
+                    "conditions": [],
+                    "delegateAdmin": True
+                },
+                {
+                    "accesses": [
+                        {"type": "select", "isAllowed": True},
+                        {"type": "create", "isAllowed": True},
+                        {"type": "drop", "isAllowed": True},
+                        {"type": "read", "isAllowed": True}
+                    ],
+                    "users": ["data_steward"],
+                    "groups": ["data_steward"],
+                    "conditions": []
+                },
+                {
+                    "accesses": [
+                        {"type": "select", "isAllowed": True},
+                        {"type": "read", "isAllowed": True}
+                    ],
+                    "users": ["auditor"],
+                    "groups": ["auditor"],
+                    "conditions": []
+                }
+            ],
             "denyPolicyItems": [],
             "allowExceptions": [],
             "denyExceptions": [],
-            "dataMaskPolicyItems": [],
-            "rowFilterPolicyItems": []
         })
 
-        # Data Engineer - bronze, silver, gold with write
+        # Data Engineer - bronze, silver, gold, audit with write
         policies.append({
             "name": "boc_data_engineer_readwrite",
             "policyType": 0,
@@ -143,18 +192,19 @@ class RangerPolicyManager:
             "isEnabled": True,
             "description": "Data Engineer read/write access to bronze, silver, gold",
             "resources": {
-                "database": {"values": ["bronze", "silver", "gold", "audit"], "isExcludes": False, "isRecursive": True},
-                "table": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "column": {"values": ["*"], "isExcludes": False, "isRecursive": True}
+                "database": {"values": ["bronze", "silver", "gold", "audit"], "isExcludes": False, "isRecursive": False},
+                "table": {"values": ["*"], "isExcludes": False, "isRecursive": False},
+                "column": {"values": ["*"], "isExcludes": False, "isRecursive": False}
             },
             "policyItems": [{
                 "accesses": [
                     {"type": "select", "isAllowed": True},
-                    {"type": "insert", "isAllowed": True},
                     {"type": "update", "isAllowed": True},
                     {"type": "create", "isAllowed": True},
                     {"type": "drop", "isAllowed": True},
-                    {"type": "alter", "isAllowed": True}
+                    {"type": "alter", "isAllowed": True},
+                    {"type": "read", "isAllowed": True},
+                    {"type": "write", "isAllowed": True}
                 ],
                 "users": ["data_engineer"],
                 "groups": ["data_engineer"],
@@ -163,63 +213,29 @@ class RangerPolicyManager:
             "denyPolicyItems": [],
             "allowExceptions": [],
             "denyExceptions": [],
-            "dataMaskPolicyItems": [
-                {
-                    "accesses": [{"type": "select", "isAllowed": True}],
-                    "users": ["data_engineer"],
-                    "groups": ["data_engineer"],
-                    "dataMaskInfo": {
-                        "dataMaskType": "MASK",
-                        "conditionExpr": "1=1"
-                    },
-                    "resource": {
-                        "database": {"values": ["*"], "isExcludes": False},
-                        "table": {"values": ["*"], "isExcludes": False},
-                        "column": {"values": ["nic", "mobile", "name", "card_token", "auth_code", "bin", "last4"], "isExcludes": False}
-                    }
-                }
-            ],
-            "rowFilterPolicyItems": []
         })
 
-        # Analyst - gold only, read with masking
+        # Analyst & Data User - gold only
         policies.append({
             "name": "boc_analyst_gold_read",
             "policyType": 0,
             "priority": 20,
             "isEnabled": True,
-            "description": "Analyst read access to gold layer with PII masking",
+            "description": "Analyst and Data User read access to gold layer",
             "resources": {
-                "database": {"values": ["gold"], "isExcludes": False, "isRecursive": True},
-                "table": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "column": {"values": ["*"], "isExcludes": False, "isRecursive": True}
+                "database": {"values": ["gold"], "isExcludes": False, "isRecursive": False},
+                "table": {"values": ["*"], "isExcludes": False, "isRecursive": False},
+                "column": {"values": ["*"], "isExcludes": False, "isRecursive": False}
             },
             "policyItems": [{
-                "accesses": [{"type": "select", "isAllowed": True}],
+                "accesses": [{"type": "select", "isAllowed": True}, {"type": "read", "isAllowed": True}],
                 "users": ["analyst"],
-                "groups": ["analyst"],
+                "groups": ["analyst", "data_user"],
                 "conditions": []
             }],
             "denyPolicyItems": [],
             "allowExceptions": [],
             "denyExceptions": [],
-            "dataMaskPolicyItems": [
-                {
-                    "accesses": [{"type": "select", "isAllowed": True}],
-                    "users": ["analyst"],
-                    "groups": ["analyst"],
-                    "dataMaskInfo": {
-                        "dataMaskType": "MASK",
-                        "conditionExpr": "1=1"
-                    },
-                    "resource": {
-                        "database": {"values": ["gold"], "isExcludes": False},
-                        "table": {"values": ["*"], "isExcludes": False},
-                        "column": {"values": ["nic", "mobile", "name", "card_token", "auth_code", "bin", "last4"], "isExcludes": False}
-                    }
-                }
-            ],
-            "rowFilterPolicyItems": []
         })
 
         # Risk Officer - gold + fraud_aml silver
@@ -230,12 +246,12 @@ class RangerPolicyManager:
             "isEnabled": True,
             "description": "Risk Officer read access to gold and fraud_aml silver",
             "resources": {
-                "database": {"values": ["gold", "silver"], "isExcludes": False, "isRecursive": True},
-                "table": {"values": ["*", "fraud_aml*"], "isExcludes": False, "isRecursive": True},
-                "column": {"values": ["*"], "isExcludes": False, "isRecursive": True}
+                "database": {"values": ["gold", "silver"], "isExcludes": False, "isRecursive": False},
+                "table": {"values": ["*", "fraud_aml*"], "isExcludes": False, "isRecursive": False},
+                "column": {"values": ["*"], "isExcludes": False, "isRecursive": False}
             },
             "policyItems": [{
-                "accesses": [{"type": "select", "isAllowed": True}],
+                "accesses": [{"type": "select", "isAllowed": True}, {"type": "read", "isAllowed": True}],
                 "users": ["risk_officer"],
                 "groups": ["risk_officer"],
                 "conditions": []
@@ -243,147 +259,28 @@ class RangerPolicyManager:
             "denyPolicyItems": [],
             "allowExceptions": [],
             "denyExceptions": [],
-            "dataMaskPolicyItems": [
-                {
-                    "accesses": [{"type": "select", "isAllowed": True}],
-                    "users": ["risk_officer"],
-                    "groups": ["risk_officer"],
-                    "dataMaskInfo": {
-                        "dataMaskType": "MASK",
-                        "conditionExpr": "1=1"
-                    },
-                    "resource": {
-                        "database": {"values": ["gold", "silver"], "isExcludes": False},
-                        "table": {"values": ["*"], "isExcludes": False},
-                        "column": {"values": ["nic", "mobile", "name", "card_token"], "isExcludes": False}
-                    }
-                }
-            ],
-            "rowFilterPolicyItems": []
         })
 
-        # Data Steward - metadata access
+        # Dedicated PII Data-Masking Policy (policyType=1)
         policies.append({
-            "name": "boc_data_steward_metadata",
-            "policyType": 0,
-            "priority": 40,
+            "name": "boc_pii_column_masking",
+            "policyType": 1,
+            "priority": 10,
             "isEnabled": True,
-            "description": "Data Steward metadata and governance access",
+            "description": "Mask PII/PCI columns for non-admin roles",
             "resources": {
-                "database": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "table": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "column": {"values": ["*"], "isExcludes": False, "isRecursive": True}
+                "database": {"values": ["*"], "isExcludes": False, "isRecursive": False},
+                "table": {"values": ["*"], "isExcludes": False, "isRecursive": False},
+                "column": {"values": ["nic", "mobile", "name", "card_token", "auth_code", "bin", "last4"], "isExcludes": False, "isRecursive": False}
             },
-            "policyItems": [{
-                "accesses": [
-                    {"type": "select", "isAllowed": True},
-                    {"type": "create", "isAllowed": True},
-                    {"type": "drop", "isAllowed": True}
-                ],
-                "users": ["data_steward"],
-                "groups": ["data_steward"],
-                "conditions": []
-            }],
-            "denyPolicyItems": [],
-            "allowExceptions": [],
-            "denyExceptions": [],
             "dataMaskPolicyItems": [
                 {
                     "accesses": [{"type": "select", "isAllowed": True}],
-                    "users": ["data_steward"],
-                    "groups": ["data_steward"],
-                    "dataMaskInfo": {
-                        "dataMaskType": "MASK",
-                        "conditionExpr": "1=1"
-                    },
-                    "resource": {
-                        "database": {"values": ["*"], "isExcludes": False},
-                        "table": {"values": ["*"], "isExcludes": False},
-                        "column": {"values": ["nic", "mobile", "name", "card_token", "auth_code", "bin", "last4"], "isExcludes": False}
-                    }
+                    "users": ["data_engineer", "analyst", "risk_officer", "data_steward", "auditor"],
+                    "groups": ["data_engineer", "analyst", "risk_officer", "data_steward", "data_user", "auditor"],
+                    "dataMaskInfo": {"dataMaskType": "MASK"}
                 }
             ],
-            "rowFilterPolicyItems": []
-        })
-
-        # Data User - gold read only
-        policies.append({
-            "name": "boc_data_user_gold_read",
-            "policyType": 0,
-            "priority": 50,
-            "isEnabled": True,
-            "description": "Basic data user read access to gold layer",
-            "resources": {
-                "database": {"values": ["gold"], "isExcludes": False, "isRecursive": True},
-                "table": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "column": {"values": ["*"], "isExcludes": False, "isRecursive": True}
-            },
-            "policyItems": [{
-                "accesses": [{"type": "select", "isAllowed": True}],
-                "users": ["data_user"],
-                "groups": ["data_user"],
-                "conditions": []
-            }],
-            "denyPolicyItems": [],
-            "allowExceptions": [],
-            "denyExceptions": [],
-            "dataMaskPolicyItems": [
-                {
-                    "accesses": [{"type": "select", "isAllowed": True}],
-                    "users": ["data_user"],
-                    "groups": ["data_user"],
-                    "dataMaskInfo": {
-                        "dataMaskType": "MASK",
-                        "conditionExpr": "1=1"
-                    },
-                    "resource": {
-                        "database": {"values": ["gold"], "isExcludes": False},
-                        "table": {"values": ["*"], "isExcludes": False},
-                        "column": {"values": ["nic", "mobile", "name", "card_token", "auth_code", "bin", "last4"], "isExcludes": False}
-                    }
-                }
-            ],
-            "rowFilterPolicyItems": []
-        })
-
-        # Auditor - read only all
-        policies.append({
-            "name": "boc_auditor_read_all",
-            "policyType": 0,
-            "priority": 60,
-            "isEnabled": True,
-            "description": "Auditor read-only access to all layers",
-            "resources": {
-                "database": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "table": {"values": ["*"], "isExcludes": False, "isRecursive": True},
-                "column": {"values": ["*"], "isExcludes": False, "isRecursive": True}
-            },
-            "policyItems": [{
-                "accesses": [{"type": "select", "isAllowed": True}],
-                "users": ["auditor"],
-                "groups": ["auditor"],
-                "conditions": []
-            }],
-            "denyPolicyItems": [],
-            "allowExceptions": [],
-            "denyExceptions": [],
-            "dataMaskPolicyItems": [
-                {
-                    "accesses": [{"type": "select", "isAllowed": True}],
-                    "users": ["auditor"],
-                    "groups": ["auditor"],
-                    "dataMaskInfo": {
-                        "dataMaskType": "MASK",
-                        "conditionExpr": "1=1"
-                    },
-                    "resource": {
-                        "database": {"values": ["*"], "isExcludes": False},
-                        "table": {"values": ["*"], "isExcludes": False},
-                        "column": {"values": ["nic", "mobile", "name", "card_token", "auth_code", "bin", "last4"], "isExcludes": False}
-                    }
-                }
-            ],
-            "rowFilterPolicyItems": []
         })
 
         return policies

@@ -17,19 +17,13 @@ from urllib.parse import urlparse, unquote
 
 PORT = int(os.environ.get("DASHBOARD_PORT", "8095"))
 HOST = os.environ.get("DASHBOARD_HOST", "0.0.0.0")
-DOCKER_RAM_LIMIT_BYTES = 7.45 * 1024 * 1024 * 1024  # 7.45 GB in bytes (approx 8,000,000,000 bytes)
+DOCKER_RAM_LIMIT_GB = 7.27
+DOCKER_RAM_LIMIT_BYTES = DOCKER_RAM_LIMIT_GB * 1024 * 1024 * 1024
 
 DASHBOARD_DIR = os.path.dirname(os.path.abspath(__file__))
 LAKEHOUSE_DIR = os.path.dirname(DASHBOARD_DIR)
 
 SERVICE_METADATA = {
-    "boc-simulator": {
-        "tier": "ingestion",
-        "title": "BOC Data Simulator",
-        "port": 8090,
-        "url": "http://localhost:8090",
-        "description": "Synthetic multi-source banking stream & batch generator (17 subsystems)"
-    },
     "lakehouse-boc-simulator-1": {
         "tier": "ingestion",
         "title": "BOC Data Simulator",
@@ -103,8 +97,8 @@ SERVICE_METADATA = {
     "boc-keycloak": {
         "tier": "governance",
         "title": "Keycloak IAM & SSO",
-        "port": 8082,
-        "url": "http://localhost:8082",
+        "port": 8182,
+        "url": "http://localhost:8182",
         "description": "Centralized identity provider and OIDC Single Sign-On for Trino, Superset, Ranger"
     },
     "boc-solr": {
@@ -206,35 +200,58 @@ def parse_bytes(s: str) -> float:
 
 def run_cmd(args, timeout=8):
     try:
-        res = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
-        return res.stdout.strip(), res.stderr.strip(), res.returncode
+        res = subprocess.run(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+        return (res.stdout or "").strip(), (res.stderr or "").strip(), res.returncode
     except Exception as e:
         return "", str(e), -1
 
 
+_STATUS_CACHE = {"ts": 0.0, "payload": None}
+_STATUS_LOCK = threading.Lock()
+
+
 def get_docker_containers():
     """Retrieve all containers, their state, health status, and exit codes."""
-    # Format: id | name | image | status | state | health | exitcode
-    fmt = '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.State}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}\t{{.State.ExitCode}}'
-    stdout, _, code = run_cmd(["docker", "ps", "-a", "--format", fmt])
+    ps_out, _, ps_code = run_cmd(["docker", "ps", "-a", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.State}}"])
     containers = {}
-    if code != 0 or not stdout:
+    if ps_code != 0 or not ps_out:
         return containers
 
-    for line in stdout.splitlines():
+    ids = []
+    for line in ps_out.splitlines():
         parts = line.split("\t")
-        if len(parts) >= 6:
-            cid, name, img, status_str, state, health = parts[:6]
-            exit_code = parts[6] if len(parts) > 6 else "0"
+        if len(parts) >= 5:
+            cid, name, img, status_str, state = parts[:5]
+            ids.append(cid)
             containers[name] = {
                 "id": cid,
                 "name": name,
                 "image": img,
                 "status_str": status_str,
                 "state": state.lower(),
-                "health": health.lower(),
-                "exit_code": int(exit_code) if exit_code.isdigit() else 0,
+                "health": "none",
+                "exit_code": 0,
             }
+
+    if ids:
+        insp_fmt = '{{.Name}}\t{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}\t{{.State.ExitCode}}'
+        insp_out, _, insp_code = run_cmd(["docker", "inspect", "--format", insp_fmt, *ids])
+        if insp_code == 0 and insp_out:
+            for line in insp_out.splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 3:
+                    cname = parts[0].lstrip("/")
+                    if cname in containers:
+                        containers[cname]["health"] = parts[1].lower()
+                        containers[cname]["exit_code"] = int(parts[2]) if parts[2].lstrip("-").isdigit() else 0
     return containers
 
 
@@ -324,96 +341,104 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/status" or path == "/api/containers":
-            containers = get_docker_containers()
-            stats = get_docker_stats()
-            sim_stats = get_simulator_stats()
+            with _STATUS_LOCK:
+                now = time.time()
+                if _STATUS_CACHE["payload"] is not None and (now - _STATUS_CACHE["ts"]) < 1.5:
+                    self._send_json(_STATUS_CACHE["payload"])
+                    return
 
-            total_used_bytes = 0.0
-            total_limit_bytes = 0.0
-            running_count = 0
-            healthy_count = 0
-            unhealthy_count = 0
-            error_count = 0
+                containers = get_docker_containers()
+                stats = get_docker_stats()
+                sim_stats = get_simulator_stats()
 
-            merged = []
-            known_names = set(containers.keys()) | set(SERVICE_METADATA.keys())
+                total_used_bytes = 0.0
+                total_limit_bytes = 0.0
+                running_count = 0
+                healthy_count = 0
+                unhealthy_count = 0
+                error_count = 0
 
-            for name in sorted(known_names):
-                c_info = containers.get(name, {})
-                s_info = stats.get(name, {})
-                meta = SERVICE_METADATA.get(name, {
-                    "tier": "other",
-                    "title": name.replace("lakehouse-", "").replace("boc-", "").replace("-1", "").title(),
-                    "port": None,
-                    "url": None,
-                    "description": ""
-                })
+                merged = []
+                known_names = set(containers.keys()) | set(SERVICE_METADATA.keys())
 
-                state = c_info.get("state", "stopped")
-                health = c_info.get("health", "none")
-                exit_code = c_info.get("exit_code", 0)
+                for name in sorted(known_names):
+                    c_info = containers.get(name, {})
+                    s_info = stats.get(name, {})
+                    meta = SERVICE_METADATA.get(name, {
+                        "tier": "other",
+                        "title": name.replace("lakehouse-", "").replace("boc-", "").replace("-1", "").title(),
+                        "port": None,
+                        "url": None,
+                        "description": ""
+                    })
 
-                used_b = s_info.get("mem_used_bytes", 0.0)
-                limit_b = s_info.get("mem_limit_bytes", 0.0)
-                cpu_perc = s_info.get("cpu_perc", "0.0")
-                net_io = s_info.get("net_io", "0B / 0B")
+                    state = c_info.get("state", "stopped")
+                    health = c_info.get("health", "none")
+                    exit_code = c_info.get("exit_code", 0)
 
-                if state == "running":
-                    running_count += 1
-                    total_used_bytes += used_b
-                    total_limit_bytes += limit_b
+                    used_b = s_info.get("mem_used_bytes", 0.0)
+                    limit_b = s_info.get("mem_limit_bytes", 0.0)
+                    cpu_perc = s_info.get("cpu_perc", "0.0")
+                    net_io = s_info.get("net_io", "0B / 0B")
 
-                if health == "healthy":
-                    healthy_count += 1
-                elif health == "unhealthy":
-                    unhealthy_count += 1
-                elif state == "exited" and exit_code != 0:
-                    error_count += 1
+                    if state == "running":
+                        running_count += 1
+                        total_used_bytes += used_b
+                        total_limit_bytes += limit_b
 
-                # Clean tier category
-                tier = meta.get("tier", "other")
-                title = meta.get("title", name)
-                port = meta.get("port")
-                url_link = meta.get("url")
+                    if health == "healthy":
+                        healthy_count += 1
+                    elif health == "unhealthy":
+                        unhealthy_count += 1
+                    elif state == "exited" and exit_code != 0:
+                        error_count += 1
 
-                merged.append({
-                    "name": name,
-                    "title": title,
-                    "tier": tier,
-                    "port": port,
-                    "url": url_link,
-                    "description": meta.get("description", ""),
-                    "state": state,
-                    "health": health,
-                    "exit_code": exit_code,
-                    "cpu_perc": cpu_perc,
-                    "mem_used_bytes": used_b,
-                    "mem_used_mb": round(used_b / (1024 * 1024), 1),
-                    "mem_limit_bytes": limit_b,
-                    "mem_limit_mb": round(limit_b / (1024 * 1024), 1),
-                    "mem_perc": s_info.get("mem_perc", "0.0"),
-                    "net_io": net_io,
-                    "status_str": c_info.get("status_str", "Not running")
-                })
+                    tier = meta.get("tier", "other")
+                    title = meta.get("title", name)
+                    port = meta.get("port")
+                    url_link = meta.get("url")
 
-            resp = {
-                "timestamp": time.time(),
-                "docker_ram_limit_bytes": DOCKER_RAM_LIMIT_BYTES,
-                "docker_ram_limit_gb": 7.45,
-                "total_mem_used_bytes": total_used_bytes,
-                "total_mem_used_mb": round(total_used_bytes / (1024 * 1024), 1),
-                "total_mem_used_gb": round(total_used_bytes / (1024 * 1024 * 1024), 2),
-                "cluster_mem_perc": round((total_used_bytes / DOCKER_RAM_LIMIT_BYTES) * 100, 1),
-                "summary": {
-                    "total": len(merged),
-                    "running": running_count,
-                    "healthy": healthy_count,
-                    "unhealthy": unhealthy_count,
-                    "error": error_count,
-                },
-                "containers": merged,
-                "simulator": sim_stats
-            }
+                    merged.append({
+                        "name": name,
+                        "title": title,
+                        "tier": tier,
+                        "port": port,
+                        "url": url_link,
+                        "description": meta.get("description", ""),
+                        "state": state,
+                        "health": health,
+                        "exit_code": exit_code,
+                        "cpu_perc": cpu_perc,
+                        "mem_used_bytes": used_b,
+                        "mem_used_mb": round(used_b / (1024 * 1024), 1),
+                        "mem_limit_bytes": limit_b,
+                        "mem_limit_mb": round(limit_b / (1024 * 1024), 1),
+                        "mem_perc": s_info.get("mem_perc", "0.0"),
+                        "net_io": net_io,
+                        "status_str": c_info.get("status_str", "Not running")
+                    })
+
+                resp = {
+                    "timestamp": time.time(),
+                    "docker_ram_limit_bytes": DOCKER_RAM_LIMIT_BYTES,
+                    "docker_ram_limit_gb": DOCKER_RAM_LIMIT_GB,
+                    "total_mem_used_bytes": total_used_bytes,
+                    "total_mem_used_mb": round(total_used_bytes / (1024 * 1024), 1),
+                    "total_mem_used_gb": round(total_used_bytes / (1024 * 1024 * 1024), 2),
+                    "cluster_mem_perc": round((total_used_bytes / DOCKER_RAM_LIMIT_BYTES) * 100, 1),
+                    "summary": {
+                        "total": len(merged),
+                        "running": running_count,
+                        "healthy": healthy_count,
+                        "unhealthy": unhealthy_count,
+                        "error": error_count,
+                    },
+                    "containers": merged,
+                    "simulator": sim_stats
+                }
+                _STATUS_CACHE["ts"] = time.time()
+                _STATUS_CACHE["payload"] = resp
+
             self._send_json(resp)
             return
 
@@ -432,7 +457,7 @@ def run_server():
     print(f"\n" + "="*60)
     print(f"  BOC Lakehouse Real-time Architecture Dashboard")
     print(f"  Listening on: http://localhost:{PORT}")
-    print(f"  Docker RAM Ceiling: 7.45 GB")
+    print(f"  Docker RAM Ceiling: {DOCKER_RAM_LIMIT_GB} GB")
     print(f"="*60 + "\n")
     try:
         httpd.serve_forever()

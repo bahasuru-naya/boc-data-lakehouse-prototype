@@ -16,7 +16,7 @@ services:
   # ─────────────────────────── PostgreSQL ───────────────────────────
   postgres:
     image: postgres:15-alpine
-    mem_limit: 384m
+    mem_limit: 320m
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -30,7 +30,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 60s
     restart: unless-stopped
     command: >
       postgres
@@ -43,7 +44,7 @@ services:
   # ─────────────────────────── MinIO ────────────────────────────────
   minio:
     image: coollabsio/minio:latest
-    mem_limit: 256m
+    mem_limit: 224m
     command: server /data --console-address :9001
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
@@ -132,7 +133,7 @@ services:
   spark-master:
     build:
       context: ./spark
-    mem_limit: 256m
+    mem_limit: 320m
     cpus: "1.0"
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
     environment:
@@ -159,7 +160,7 @@ services:
   spark-worker:
     build:
       context: ./spark
-    mem_limit: 640m
+    mem_limit: 768m
     cpus: "1.5"
     depends_on:
       spark-master:
@@ -167,7 +168,7 @@ services:
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
     environment:
       SPARK_WORKER_CORES: 2
-      SPARK_WORKER_MEMORY: 448m
+      SPARK_WORKER_MEMORY: 576m
       SPARK_WORKER_WEBUI_PORT: 8081
       SPARK_DAEMON_MEMORY: 128m
       SPARK_NO_DAEMONIZE: "true"
@@ -189,7 +190,7 @@ services:
   spark-jobs:
     build:
       context: ./spark
-    mem_limit: 448m
+    mem_limit: 640m
     cpus: "0.75"
     depends_on:
       spark-master:
@@ -210,9 +211,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       PII_MASK_KEY: ${PII_MASK_KEY}
       LANDING_DIR: /data/landing
-      SPARK_EXECUTOR_MEMORY: 256m
+      SPARK_EXECUTOR_MEMORY: 480m
       SPARK_EXECUTOR_MEMORY_OVERHEAD: 64m
-      SPARK_DRIVER_MEMORY: 256m
+      SPARK_DRIVER_MEMORY: 480m
       SPARK_WRITE_PARTITIONS: 2
       BRONZE_WATERMARK: /state/bronze_watermark.json
       BRONZE_MAX_FILES_PER_RUN: 600
@@ -313,7 +314,7 @@ services:
     build:
       context: ../Data_Generation
       dockerfile: ../Lakehouse/simulator/Dockerfile
-    mem_limit: 128m
+    mem_limit: 96m
     cpus: "0.5"
     ports:
       - "127.0.0.1:8090:8090"

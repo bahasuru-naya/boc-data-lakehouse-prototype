@@ -364,7 +364,7 @@
       <div class="logo-badge">BOC LAKEHOUSE</div>
       <div class="header-title">
         <h1>Central Architecture & Health Monitor</h1>
-        <p>Real-Time Container Telemetry & 7.45 GB RAM Ceiling Guard</p>
+        <p>Real-Time Container Telemetry & 7.27 GB RAM Ceiling Guard</p>
       </div>
     </div>
     <div class="header-right">
@@ -386,7 +386,7 @@
         <div class="kpi-label">Cluster Docker RAM Consumption</div>
         <div class="kpi-val">
           <span id="ram-used">0.00 GB</span>
-          <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ 7.45 GB Limit</span>
+          <span style="font-size: 14px; font-weight: 500; color: var(--text-muted);">/ 7.27 GB Limit</span>
         </div>
         <div class="kpi-sub" id="ram-headroom">Headroom remaining: Calculating...</div>
       </div>
@@ -477,7 +477,7 @@
   </div>
 
   <footer>
-    BOC Data Lakehouse Prototype — High Performance Architecture & Resource Governor (Docker RAM Cap: 7.45 GB)
+    BOC Data Lakehouse Prototype — High Performance Architecture & Resource Governor (Docker RAM Cap: 7.27 GB)
   </footer>
 
   <script>
@@ -514,7 +514,7 @@
 
       // RAM Gauge
       const ramUsedGB = (data.total_mem_used_bytes / (1024**3)).toFixed(2);
-      const ramLimitGB = data.docker_ram_limit_gb || 7.45;
+      const ramLimitGB = data.docker_ram_limit_gb || 7.27;
       const ramPerc = data.cluster_mem_perc || ((data.total_mem_used_bytes / data.docker_ram_limit_bytes) * 100).toFixed(1);
       const headroomGB = (ramLimitGB - ramUsedGB).toFixed(2);
 
@@ -612,6 +612,9 @@
               badgeClass = "badge-healthy";
               badgeText = "RUNNING";
             }
+          } else if (c.state === "exited" && c.exit_code === 0) {
+            badgeClass = "badge-healthy";
+            badgeText = "COMPLETED";
           } else if (c.exit_code !== 0) {
             badgeClass = "badge-error";
             badgeText = `EXIT (${c.exit_code})`;
@@ -665,6 +668,8 @@
           else if (c.health === "starting") badgeClass = "badge-starting", badgeText = "STARTING";
           else if (c.health === "unhealthy") badgeClass = "badge-unhealthy", badgeText = "UNHEALTHY";
           else badgeClass = "badge-healthy", badgeText = "RUNNING";
+        } else if (c.state === "exited" && c.exit_code === 0) {
+          badgeClass = "badge-healthy", badgeText = "COMPLETED";
         } else if (c.exit_code !== 0) {
           badgeClass = "badge-error", badgeText = `EXIT (${c.exit_code})`;
         }

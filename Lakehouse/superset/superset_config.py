@@ -34,8 +34,8 @@ OAUTH_PROVIDERS = [
             "client_secret": OIDC_CLIENT_SECRET,
             "api_base_url": "http://keycloak:8080/realms/boc/",
             "access_token_url": "http://keycloak:8080/realms/boc/protocol/openid-connect/token",
-            "authorize_url": "http://localhost:8082/realms/boc/protocol/openid-connect/auth",
-            "issuer": "http://localhost:8082/realms/boc",
+            "authorize_url": "http://localhost:8182/realms/boc/protocol/openid-connect/auth",
+            "issuer": "http://localhost:8182/realms/boc",
             "jwks_uri": "http://keycloak:8080/realms/boc/protocol/openid-connect/certs",
             "client_kwargs": {
                 "scope": "openid profile email"
@@ -65,7 +65,7 @@ class BOCSecurityManager(SupersetSecurityManager):
         remote = self.oauth_remotes.get("keycloak")
         if remote:
             remote.server_metadata.update({
-                "issuer": "http://localhost:8082/realms/boc",
+                "issuer": "http://localhost:8182/realms/boc",
                 "jwks_uri": "http://keycloak:8080/realms/boc/protocol/openid-connect/certs",
                 "userinfo_endpoint": "http://keycloak:8080/realms/boc/protocol/openid-connect/userinfo",
             })

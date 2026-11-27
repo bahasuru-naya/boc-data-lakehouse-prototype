@@ -37,18 +37,23 @@ def tail_lines(log_file, limit: int = 15, max_bytes: int = 65536) -> list:
     log_file.seek(0, os.SEEK_END)
     end = log_file.tell()
     log_file.seek(max(0, end - max_bytes))
-    return log_file.read().splitlines()[-limit:]
+    lines = log_file.read().splitlines()
+    if len(lines) <= limit:
+        return lines
+    head_count = min(10, limit // 2)
+    tail_count = limit - head_count
+    return lines[:head_count] + ["... (truncated) ..."] + lines[-tail_count:]
 
 
-def run_pipeline_step(script_name: str, timeout_sec: int = 600):
+def run_pipeline_step(script_name: str, timeout_sec: int = 600, wait_for_lock: bool = False):
     script_path = os.path.join(JOBS_DIR, f"{script_name}.py")
     if not os.path.exists(script_path):
         log.error("Job script not found: %s", script_path)
         return
 
-    # One Spark application runs at a time. Skip overlapping ticks instead of
-    # queueing scheduler threads and keeping multiple jobs alive in memory.
-    if not pipeline_lock.acquire(blocking=False):
+    # One Spark application runs at a time. Silver and Gold wait for an active
+    # Bronze batch to finish instead of being starved by frequent Bronze ticks.
+    if not pipeline_lock.acquire(blocking=wait_for_lock):
         log.warning("Skipping %s: another Spark pipeline is still active.", script_name)
         return False
 
@@ -110,7 +115,7 @@ def main():
 
     # 2. Silver standardization & PII masking (every 10 minutes)
     scheduler.add_job(
-        func=lambda: run_pipeline_step("silver_clean", timeout_sec=600),
+        func=lambda: run_pipeline_step("silver_clean", timeout_sec=600, wait_for_lock=True),
         trigger=IntervalTrigger(minutes=10),
         id="job_silver_clean",
         name="Silver Cleaning and Masking",
@@ -120,7 +125,7 @@ def main():
 
     # 3. Gold analytical aggregations (every 20 minutes)
     scheduler.add_job(
-        func=lambda: run_pipeline_step("gold_aggregations", timeout_sec=600),
+        func=lambda: run_pipeline_step("gold_aggregations", timeout_sec=600, wait_for_lock=True),
         trigger=IntervalTrigger(minutes=20),
         id="job_gold_aggregations",
         name="Gold Aggregations and Mart Push",

@@ -29,7 +29,7 @@ The simulator writes files to `Lakehouse/volumes/landing`. Existing landing data
 | Executive dashboard | [http://localhost:8088/superset/dashboard/boc-executive-lakehouse/](http://localhost:8088/superset/dashboard/boc-executive-lakehouse/) | Published dashboard with 10 charts |
 | Trino | [https://localhost:8085](https://localhost:8085) | OAuth via Keycloak; development TLS certificate is self-signed |
 | Kafka UI | [http://localhost:8089](http://localhost:8089) | Broker/topic monitor; seeded topics may be empty until producers publish |
-| Keycloak | [http://localhost:8082](http://localhost:8082) | Identity and sign-in |
+| Keycloak | [http://localhost:8182](http://localhost:8182) | Identity and sign-in |
 | Spark Master UI | [http://localhost:8080](http://localhost:8080) | Job and worker status |
 | MinIO Console | [http://localhost:9001](http://localhost:9001) | Local object storage |
 

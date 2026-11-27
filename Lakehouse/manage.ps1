@@ -70,7 +70,7 @@ switch ($Command) {
         Write-Host "  Spark Worker UI:    http://localhost:8081" -ForegroundColor White
         Write-Host "  Trino SQL:          https://localhost:8085 (Keycloak OAuth; dev certificate)" -ForegroundColor White
         Write-Host "  Apache Superset:    http://localhost:8088" -ForegroundColor White
-        Write-Host "  Keycloak:           http://localhost:8082" -ForegroundColor White
+        Write-Host "  Keycloak:           http://localhost:8182" -ForegroundColor White
         Write-Host "  Ranger:             http://localhost:6080" -ForegroundColor White
         Write-Host "  Atlas:              http://localhost:21000" -ForegroundColor White
         Write-Host "  Kafka UI:           http://localhost:8089" -ForegroundColor White

@@ -82,7 +82,7 @@ governance-up:
 	$(GOV_COMPOSE) up -d atlas
 	@echo ""
 	@echo "Governance Stack Started!"
-	@echo "  Keycloak:   http://localhost:8082 (credentials in .env)"
+	@echo "  Keycloak:   http://localhost:8182 (credentials in .env)"
 	@echo "  Ranger:     http://localhost:6080 (credentials in .env)"
 	@echo "  Atlas:      http://localhost:21000 (credentials in .env)"
 	@echo "  Solr:       http://localhost:8983"
@@ -114,7 +114,7 @@ atlas-logs:
 # ========================================================================
 init-keycloak:
 	@echo "Keycloak realm is imported on first initialization via realm-export.json"
-	@echo "Verify at: http://localhost:8082/admin/master/console/#/boc"
+	@echo "Verify at: http://localhost:8182/admin/master/console/#/boc"
 	@echo "Use credentials configured in .env and the imported realm."
 	@echo "Existing persistent realms are not overwritten on every start."
 
@@ -147,7 +147,7 @@ test-governance:
 	@echo "Testing Governance Integration..."
 	@echo ""
 	@echo "1. Keycloak Health:"
-	@curl -s http://localhost:8082/health/ready | jq . || echo "Keycloak not ready"
+	@curl -s http://localhost:8182/health/ready | jq . || echo "Keycloak not ready"
 	@echo ""
 	@echo "2. Ranger Health:"
 	@curl -s http://localhost:6080/health | jq . || echo "Ranger not ready"
@@ -159,7 +159,7 @@ test-governance:
 	@curl -s http://localhost:8983/solr/admin/cores?action=STATUS | jq . || echo "Solr not ready"
 	@echo ""
 	@echo "5. Keycloak OIDC discovery:"
-	@curl -s http://localhost:8082/realms/boc/.well-known/openid-configuration | jq -e '.authorization_endpoint and .token_endpoint' || echo "OIDC discovery failed"
+	@curl -s http://localhost:8182/realms/boc/.well-known/openid-configuration | jq -e '.authorization_endpoint and .token_endpoint' || echo "OIDC discovery failed"
 	@echo ""
 	@echo "6. Kafka UI cluster status:"
 	@curl -s http://localhost:8089/api/clusters | jq -e '.status == "online"' || echo "Kafka UI or broker is unavailable"
@@ -183,7 +183,7 @@ full-up: up governance-up
 	@echo "  Spark UI:   http://localhost:8080 / 8081"
 	@echo ""
 	@echo "Governance & Security:"
-	@echo "  Keycloak:   http://localhost:8082"
+	@echo "  Keycloak:   http://localhost:8182"
 	@echo "  Ranger:     http://localhost:6080"
 	@echo "  Atlas:      http://localhost:21000"
 	@echo "  Solr:       http://localhost:8983"

@@ -25,9 +25,9 @@ from pyspark.sql.window import Window
 # Configuration
 # ---------------------------------------------------------------------------
 SPARK_MASTER     = os.environ.get("SPARK_MASTER",        "spark://spark-master:7077")
-SPARK_DRIVER_MEM = os.environ.get("SPARK_DRIVER_MEMORY", "384m")
-SPARK_EXEC_MEM   = os.environ.get("SPARK_EXECUTOR_MEMORY","384m")
-SPARK_EXEC_OVERHEAD = os.environ.get("SPARK_EXECUTOR_MEMORY_OVERHEAD", "128m")
+SPARK_DRIVER_MEM = os.environ.get("SPARK_DRIVER_MEMORY", "480m")
+SPARK_EXEC_MEM   = os.environ.get("SPARK_EXECUTOR_MEMORY","480m")
+SPARK_EXEC_OVERHEAD = os.environ.get("SPARK_EXECUTOR_MEMORY_OVERHEAD", "64m")
 
 MINIO_ENDPOINT   = os.environ.get("MINIO_ENDPOINT",      "http://minio:9000")
 MINIO_BUCKET     = os.environ.get("MINIO_BUCKET",        "boclakehouse")
@@ -269,7 +269,7 @@ def main():
             )
             fx_candidates = (
                 fx_sub
-                .filter(F.col("p_pair").isNotNull())
+                .filter(F.col("p_pair").isNotNull() & F.col("p_pair").rlike(r"^[A-Z]{3}/[A-Z]{3}$"))
                 .select(
                     "dt",
                     F.col("p_pair").alias("pair"),

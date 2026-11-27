@@ -45,7 +45,7 @@ services:
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
       KC_DB_SCHEMA: keycloak
       KC_HOSTNAME: localhost
-      KC_HOSTNAME_PORT: 8082
+      KC_HOSTNAME_PORT: 8182
       KC_HOSTNAME_STRICT_BACKCHANNEL: "true"
       KC_HOSTNAME_STRICT_HTTPS: "false"
       KC_HTTP_ENABLED: "true"
@@ -58,7 +58,7 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-KeycloakBOC2026!}
       JAVA_OPTS: "-Xms256m -Xmx512m -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/urandom"
     ports:
-      - "127.0.0.1:8082:8080"
+      - "127.0.0.1:8182:8080"
     volumes:
       - keycloak_data:/opt/keycloak/data
       - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
@@ -120,7 +120,7 @@ services:
     image: confluentinc/cp-zookeeper:7.5.0
     container_name: boc-zookeeper
     mem_limit: 96m
-    cpus: "0.25"
+    cpus: "0.5"
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
@@ -134,11 +134,11 @@ services:
     networks:
       - boc-governance
     healthcheck:
-      test: ["CMD", "bash", "-c", "echo ruok | nc localhost 2181"]
+      test: ["CMD-SHELL", "echo srvr | nc -w 3 127.0.0.1 2181 | grep -q Mode:"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 30s
+      retries: 8
+      start_period: 60s
     restart: unless-stopped
 
   # ════════════════════════════════════════════════════════════════════════
@@ -237,9 +237,10 @@ services:
     container_name: boc-ranger-admin
     hostname: ranger
     user: "0:0"
-    mem_limit: 384m
+    mem_limit: 448m
     cpus: "0.75"
-    command: ["ranger-admin"]
+    entrypoint: ["/bin/bash", "/opt/ranger/entrypoint-admin.sh"]
+    command: []
     environment:
       # Database
       DB_FLAVOR: POSTGRES
@@ -279,6 +280,8 @@ services:
       - "127.0.0.1:6080:6080"
     volumes:
       - ranger_data:/opt/ranger/data
+      - ./ranger/entrypoint-admin.sh:/opt/ranger/entrypoint-admin.sh:ro
+      - ./ranger/init_policies.py:/opt/ranger/init_policies.py:ro
       - ./ranger/ranger-admin-install.properties:/opt/ranger/admin/install.properties
       - ./ranger/ranger-admin-services.sh:/opt/ranger/admin/ews/ranger-admin-services.sh:ro
       - ./ranger/atlas-application.properties:/opt/ranger/atlas-application.properties:ro
@@ -308,41 +311,35 @@ services:
     image: apache/ranger:2.7.0
     platform: linux/amd64
     container_name: boc-ranger-usersync
-    mem_limit: 80m
+    mem_limit: 64m
     cpus: "0.2"
-    command: ["ranger-usersync"]
+    entrypoint: ["python3", "/opt/ranger/usersync.py"]
+    command: []
     environment:
-      DB_FLAVOR: POSTGRES
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_NAME: ranger_db
-      DB_USER: ranger_admin
-      DB_PASSWORD: ${RANGER_ADMIN_PASSWORD:-RangerAdmin2026!}
-
-      SYNC_SOURCE: keycloak
-      SYNC_LDAP_URL: "ldap://keycloak:8080"
-      SYNC_LDAP_BIND_DN: ""
-      SYNC_LDAP_BIND_PASSWORD: ""
-      SYNC_LDAP_USER_SEARCH_BASE: "ou=users,dc=boc,dc=lk"
-      SYNC_LDAP_USER_SEARCH_FILTER: "(objectClass=person)"
-      SYNC_LDAP_GROUP_SEARCH_BASE: "ou=groups,dc=boc,dc=lk"
-      SYNC_LDAP_GROUP_SEARCH_FILTER: "(objectClass=groupOfNames)"
-      SYNC_INTERVAL: 3600
-
-      # Keycloak OIDC
-      RANGER_SSO_ENABLED: "true"
-      RANGER_SSO_URL: http://keycloak:8080/realms/boc
-      RANGER_SSO_CLIENT_ID: ranger-usersync
-      RANGER_SSO_CLIENT_SECRET: ${RANGER_USERSYNC_SECRET:-usersync-secret-2026}
-
-      JAVA_OPTS: "-Xms32m -Xmx48m"
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-KeycloakBOC2026!}
+      KEYCLOAK_REALM: boc
+      RANGER_URL: http://ranger-admin:6080
+      RANGER_ADMIN_USER: admin
+      RANGER_ADMIN_PASSWORD: ${RANGER_ADMIN_PASSWORD:-RangerAdmin2026!}
+      SYNC_INTERVAL: "300"
     volumes:
-      - ranger_data:/opt/ranger/data
+      - ./ranger/usersync.py:/opt/ranger/usersync.py:ro
+      - ./keycloak/sync_realm.py:/opt/keycloak/sync_realm.py:ro
     networks:
       - boc-governance
     depends_on:
+      keycloak:
+        condition: service_healthy
       ranger-admin:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://ranger-admin:6080/login.jsp', timeout=5)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
 
   # ════════════════════════════════════════════════════════════════════════
@@ -353,8 +350,17 @@ services:
     platform: linux/amd64
     container_name: boc-atlas
     mem_limit: 640m
-    cpus: "1.0"
-    command: ["/bin/bash", "-c", "/apache-atlas/bin/atlas_start.py && tail -fF /apache-atlas/logs/application.log"]
+    cpus: "1.5"
+    command:
+      - /bin/bash
+      - -c
+      - |
+        sed -i \
+          -e 's/^atlas.kafka.zookeeper.session.timeout.ms=.*/atlas.kafka.zookeeper.session.timeout.ms=10000/' \
+          -e 's/^atlas.kafka.zookeeper.connection.timeout.ms=.*/atlas.kafka.zookeeper.connection.timeout.ms=10000/' \
+          -e 's/^atlas.kafka.zookeeper.sync.time.ms=.*/atlas.kafka.zookeeper.sync.time.ms=2000/' \
+          /apache-atlas/conf/atlas-application.properties
+        /apache-atlas/bin/atlas_start.py && tail -fF /apache-atlas/logs/application.log
     environment:
       # Database
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/atlas_db
@@ -416,10 +422,10 @@ services:
       ranger-admin:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/21000"]
+      test: ["CMD-SHELL", "python -c \"import urllib2,base64; r=urllib2.Request('http://127.0.0.1:21000/api/atlas/admin/version'); r.add_header('Authorization','Basic '+base64.b64encode('admin:admin')); urllib2.urlopen(r, timeout=10).read()\""]
       interval: 30s
       timeout: 15s
-      retries: 8
+      retries: 10
       start_period: 300s
     restart: unless-stopped
 

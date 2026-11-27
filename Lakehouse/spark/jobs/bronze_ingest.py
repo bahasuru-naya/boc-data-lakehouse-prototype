@@ -31,9 +31,9 @@ from pyspark.sql.types import StructType, StructField, StringType, BooleanType, 
 # Configuration (all from env, with sensible defaults matching .env)
 # ---------------------------------------------------------------------------
 SPARK_MASTER        = os.environ.get("SPARK_MASTER",        "spark://spark-master:7077")
-SPARK_DRIVER_MEM    = os.environ.get("SPARK_DRIVER_MEMORY", "384m")
-SPARK_EXEC_MEM      = os.environ.get("SPARK_EXECUTOR_MEMORY","384m")
-SPARK_EXEC_OVERHEAD = os.environ.get("SPARK_EXECUTOR_MEMORY_OVERHEAD", "128m")
+SPARK_DRIVER_MEM    = os.environ.get("SPARK_DRIVER_MEMORY", "480m")
+SPARK_EXEC_MEM      = os.environ.get("SPARK_EXECUTOR_MEMORY","480m")
+SPARK_EXEC_OVERHEAD = os.environ.get("SPARK_EXECUTOR_MEMORY_OVERHEAD", "64m")
 
 MINIO_ENDPOINT      = os.environ.get("MINIO_ENDPOINT",      "http://minio:9000")
 MINIO_BUCKET        = os.environ.get("MINIO_BUCKET",        "boclakehouse")

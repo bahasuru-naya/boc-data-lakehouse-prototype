@@ -1,39 +1,38 @@
 # BOC Governance Stack - Development Override
 # Use with: docker compose -f docker-compose.yml -f docker-compose-governance.yml -f docker-compose-governance.override.yml up -d
-# Memory-optimized for 7.45GB Docker RAM limit
+# Memory-optimized for 7.27GB Docker RAM limit
 
 services:
   keycloak:
-    mem_limit: 576m
+    mem_limit: 512m
     environment:
-      JAVA_OPTS: "-Xms128m -Xmx384m -XX:MaxRAMPercentage=65.0"
+      JAVA_OPTS: "-Xms128m -Xmx320m -XX:MaxRAMPercentage=65.0"
 
   solr:
-    mem_limit: 320m
+    mem_limit: 352m
     environment:
       SOLR_HEAP: "192m"
       SOLR_JAVA_MEM: "-Xms64m -Xmx192m"
 
   ranger-admin:
-    mem_limit: 384m
+    mem_limit: 448m
     environment:
+      ranger_admin_max_heap_size: "224m"
       JAVA_OPTS: "-Xms96m -Xmx224m -XX:MaxRAMPercentage=50.0"
 
   ranger-usersync:
     mem_limit: 64m
-    environment:
-      JAVA_OPTS: "-Xms32m -Xmx64m"
 
   atlas:
-    mem_limit: 1664m
+    mem_limit: 1152m
     environment:
-      ATLAS_SERVER_HEAP: "-Xms512m -Xmx768m"
-      ATLAS_JAVA_OPTS: "-XX:MaxRAMPercentage=60.0"
+      ATLAS_SERVER_HEAP: "-Xms256m -Xmx512m"
+      ATLAS_JAVA_OPTS: "-XX:MaxRAMPercentage=55.0"
 
   kafka:
     mem_limit: 352m
     environment:
-      KAFKA_HEAP_OPTS: "-Xms96m -Xmx256m"
+      KAFKA_HEAP_OPTS: "-Xms96m -Xmx224m"
       KAFKA_JVM_PERFORMANCE_OPTS: "-server -XX:+UseG1GC -XX:MaxGCPauseMillis=20"
       KAFKA_LOG_CLEANER_DEDUPE_BUFFER_SIZE: 2097152
       KAFKA_LOG_CLEANER_THREADS: "1"
@@ -49,7 +48,7 @@ services:
       KAFKA_JVM_PERFORMANCE_OPTS: "-server"
 
   zookeeper:
-    mem_limit: 112m
+    mem_limit: 128m
     environment:
       KAFKA_JVM_PERFORMANCE_OPTS: "-Xms48m -Xmx80m"
 
@@ -63,12 +62,16 @@ services:
       - "hooks"
     mem_limit: 64m
     cpus: "0.1"
+    environment:
+      ATLAS_PASSWORD: "admin"
 
   atlas-spark-hook:
     profiles:
       - "hooks"
     mem_limit: 64m
     cpus: "0.1"
+    environment:
+      ATLAS_PASSWORD: "admin"
 
 # Development profile: enable with --profile hooks
 # docker compose -f docker-compose.yml -f docker-compose-governance.yml -f docker-compose-governance.override.yml --profile hooks up -d

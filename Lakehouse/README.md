@@ -50,7 +50,7 @@ In CMD, replace `up` with `down`, `status`, `logs`, `seed`, or `dashboard` to ru
 | Executive dashboard | [http://localhost:8088/superset/dashboard/boc-executive-lakehouse/](http://localhost:8088/superset/dashboard/boc-executive-lakehouse/) | Gold-mart dashboard |
 | Trino | [https://localhost:8085](https://localhost:8085) | SQL over Delta and PostgreSQL |
 | MinIO Console | [http://localhost:9001](http://localhost:9001) | S3-compatible object storage |
-| Keycloak | [http://localhost:8082](http://localhost:8082) | Identity and SSO |
+| Keycloak | [http://localhost:8182](http://localhost:8182) | Identity and SSO |
 | Ranger | [http://localhost:6080](http://localhost:6080) | Authorization policies |
 | Atlas | [http://localhost:21000](http://localhost:21000) | Metadata and lineage |
 | Solr | [http://localhost:8983](http://localhost:8983) | Ranger audit index |
@@ -195,7 +195,7 @@ For health and detailed diagnostics:
 docker compose -f docker-compose.yml -f docker-compose-governance.yml -f docker-compose-governance.override.yml --profile hooks ps
 docker compose -f docker-compose.yml -f docker-compose-governance.yml -f docker-compose-governance.override.yml --profile hooks logs --tail=100 spark-jobs
 Invoke-WebRequest http://localhost:8088/health
-Invoke-WebRequest http://localhost:8082/health/ready
+Invoke-WebRequest http://localhost:8182/health/ready
 Invoke-WebRequest http://localhost:8089
 Invoke-WebRequest -SkipCertificateCheck https://localhost:8085/v1/info
 # Or use the Central Dashboard for a visual real-time overview:
